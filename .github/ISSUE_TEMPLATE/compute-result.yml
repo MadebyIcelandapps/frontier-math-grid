@@ -1,0 +1,12 @@
+name: Compute result
+description: Submit or replicate one numbered shard
+title: "[result] shard NNN"
+body:
+  - type: textarea
+    id: result
+    attributes:
+      label: Result JSON
+      description: Paste only the worker output. Do not attach private logs, archives, or executables.
+      render: json
+    validations:
+      required: true
