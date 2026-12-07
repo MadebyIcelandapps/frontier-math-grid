@@ -1,0 +1,1032 @@
+{
+  "schema": 1,
+  "campaign": "exoo42-radius-two-v1",
+  "input_sha256": "ab3751f07500186cada3623240e79272005198abc7211276f84d657819edb4be",
+  "shard": 7,
+  "results": [
+    {
+      "case": 1792,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1793,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1794,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1795,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1796,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1797,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1798,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1799,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1800,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1801,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1802,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1803,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1804,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1805,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1806,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1807,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1808,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1809,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1810,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1811,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1812,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1813,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1814,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1815,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1816,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1817,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1818,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1819,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1820,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1821,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1822,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1823,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1824,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1825,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1826,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1827,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1828,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1829,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1830,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1831,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1832,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1833,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1834,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1835,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1836,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1837,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1838,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1839,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1840,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1841,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1842,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1843,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1844,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1845,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1846,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1847,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1848,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1849,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1850,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1851,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1852,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1853,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1854,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1855,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1856,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1857,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1858,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1859,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1860,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1861,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1862,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1863,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1864,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1865,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1866,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1867,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1868,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1869,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1870,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1871,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1872,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1873,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1874,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1875,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1876,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1877,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1878,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1879,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1880,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1881,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1882,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1883,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1884,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1885,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1886,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1887,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1888,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1889,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1890,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1891,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1892,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1893,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1894,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1895,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1896,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1897,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1898,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1899,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1900,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1901,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1902,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1903,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1904,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1905,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1906,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1907,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1908,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1909,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1910,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1911,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1912,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1913,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1914,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1915,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1916,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1917,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1918,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1919,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1920,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1921,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1922,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1923,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1924,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1925,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1926,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1927,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1928,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1929,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1930,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1931,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1932,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1933,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1934,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1935,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1936,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1937,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1938,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1939,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1940,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1941,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1942,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1943,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1944,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1945,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1946,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1947,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1948,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1949,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1950,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1951,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1952,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1953,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1954,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1955,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1956,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1957,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1958,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1959,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1960,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1961,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1962,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1963,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1964,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1965,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1966,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1967,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1968,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1969,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1970,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1971,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1972,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1973,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1974,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1975,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1976,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1977,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1978,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1979,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1980,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1981,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1982,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1983,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1984,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1985,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1986,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1987,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1988,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1989,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1990,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1991,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1992,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1993,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1994,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1995,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1996,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1997,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1998,
+      "status": "invalid-core"
+    },
+    {
+      "case": 1999,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2000,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2001,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2002,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2003,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2004,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2005,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2006,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2007,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2008,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2009,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2010,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2011,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2012,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2013,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2014,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2015,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2016,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2017,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2018,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2019,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2020,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2021,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2022,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2023,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2024,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2025,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2026,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2027,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2028,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2029,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2030,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2031,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2032,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2033,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2034,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2035,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2036,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2037,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2038,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2039,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2040,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2041,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2042,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2043,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2044,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2045,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2046,
+      "status": "invalid-core"
+    },
+    {
+      "case": 2047,
+      "status": "invalid-core"
+    }
+  ]
+}
