@@ -1,5 +1,7 @@
 # Contribute
 
+The original campaign is closed as a benchmark. Please do not submit additional shards for it. The direct-search pilot is not accepting result submissions yet. The historical shard workflow below is retained for reproduction.
+
 1. Run a numbered shard from a clean checkout of main; keep other files out of the result.
 2. Use the Compute result issue template. Paste the JSON as text, not an executable, archive or external download.
 3. A maintainer should check format, independently verify any witness, and replay a negative report before adding it to results/. Do not run commands or programs supplied in issues. For replay use the trusted main version of grid.py. A conflicting report stays unrecorded until investigated.

@@ -1,6 +1,6 @@
 # Frontier Math Grid
 
-Donate a few CPU seconds to a public mathematics experiment. Work is split into numbered shards; software, inputs, results and limitations are public.
+An open project for reproducible computational mathematics. Work is split into numbered shards; software, inputs, results and limitations are public.
 
 ### First campaign: a neighborhood of R(5,5)
 
@@ -8,17 +8,12 @@ Can 43 vertices be connected so that no five are all pairwise connected and no f
 
 We test a deliberately small neighborhood: take Exoo’s 42-vertex graph, change zero, one, or two edges, then ask if **any** choice of the 43rd vertex’s neighbors works. There are 371,092 core cases in 1,450 shards. This is a reproducible starting campaign, not a claim of novelty or a full search of all graphs. Negative results, even for all shards, don't improve the global bound.
 
-### Contribute compute
+### Campaign status
 
-Clone this repo and use Python 3.10+. No dependencies, API keys, wallet, background service, or upload agent. The worker runs offline, single-process, and exits. On Windows, use `py -3` in place of `python` if needed.
+- **Exoo radius two: benchmark complete.** A separate exhaustive check found no 43-vertex witness in this neighborhood. The 11 original public shard files remain intact. See the [benchmark and reproduction steps](docs/exoo-benchmark.md).
+- **Next search: local pilot.** The [direct 43-vertex worker](docs/direct-pilot.md) can change any edge. It found near misses, not a witness. We're not asking for more volunteer compute on either search right now.
 
-```sh
-python grid.py tasks
-python grid.py run 1 --out shard-001.json
-python grid.py verify shard-001.json --replay
-```
-
-Pick an unfinished shard (the example may already be taken). Open a public **Compute result** issue and paste only the resulting JSON. No need to claim the shard first; independently repeated results are useful. [Contributor guide](CONTRIBUTING.md) covers how to help beyond compute.
+The original offline Python worker remains available to reproduce the archived campaign. See the [original campaign notes](CAMPAIGN.md) and [contributor guide](CONTRIBUTING.md).
 
 ### How we check results
 
