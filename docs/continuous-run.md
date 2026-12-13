@@ -120,6 +120,33 @@ kill -TERM $(cat "$OUT"/worker-*.pid "$OUT/watch.pid")
 
 On `SIGTERM`, each `search2` process exits its step loop within 256 steps, writes its best candidate if `best_bad <= 2`, flushes a final `fmgrid-stats-v2` line with `"stop_reason":"sigterm"` to `DIR/stats.jsonl`, and exits 0.
 
+## 5b. Keep runs alive across restarts (keeper)
+
+Runs started from an agent's shell die when that session is torn down (this happened on 2026-12-13 around 22:55 UTC:
+every worker stopped with no log line). `pilot/keeper.sh RUN_DIR JOBS_FILE` relaunches any run whose
+`RUN_DIR/NAME/supervisor.pid` is not a live supervisor, detached and without holding its lock; it never kills.
+`JOBS_FILE` has one `NAME COMMAND...` line per run; `touch RUN_DIR/NAME/STOPPED` drops a run. A systemd user
+timer runs it every 5 minutes, so runs live in the timer's own process group, not in any agent session:
+
+```ini
+# ~/.config/systemd/user/fmg-keeper.service
+[Service]
+Type=oneshot
+KillMode=process
+ExecStart=%h/data/frontier-math-grid/run/keeper.sh %h/data/frontier-math-grid/run %h/data/frontier-math-grid/run/jobs.txt
+# ~/.config/systemd/user/fmg-keeper.timer
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+[Install]
+WantedBy=timers.target
+```
+
+`KillMode=process` matters: without it systemd would stop the launched runs when the one-shot pass ends.
+Proof on 2026-12-13: supervisor PID 882497 (i2-hyb60) stopped with `kill -TERM` at 23:06:31 UTC; the timer
+relaunched it at 23:11:36 UTC (`keeper.log`: "restart i2-hyb60 (old pid 882497 not running)") and it wrote new
+stats at 23:12:38. Tests: `tests/test_keeper.py`.
+
 ## 6. Read stats and results
 
 - `DIR/stats.jsonl`: one `fmgrid-stats-v2` JSON line per worker every ~60s and on exit (`runs_completed`, `total_steps`, `steps_per_sec`, `total_kicks`, `total_restarts`, `candidates_written`, `best_bad_overall`, `best_seed`, `stop_reason`).
