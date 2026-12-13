@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <cstdint>
 #include <cstdlib>
@@ -17,6 +18,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -180,7 +182,7 @@ struct RunResult {
     int64_t best_at = 0;
     InitMeta meta;
     std::string graph6;
-    std::string last_emitted_g6;
+    bool best_emitted = false;
 };
 
 std::string format_candidate_json(const RunResult& r, const Config& cfg) {
@@ -635,10 +637,12 @@ struct Search2 {
         const int initial_bad = static_cast<int>(bad.size());
         int best = initial_bad;
         int64_t best_at = 0;
-        G best_graph[2] = {graph[0], graph[1]};
         std::string best_witness = encode();
         InitMeta best_meta = cur_meta;
-        std::string last_emitted;
+        std::unordered_set<std::string> emitted_g6;
+        int emitted_ge2 = 0;
+        G last_low_g{};
+        bool has_last_low = false;
 
         G anchor_graph[2] = {graph[0], graph[1]};
         int anchor_bad = initial_bad;
@@ -664,15 +668,36 @@ struct Search2 {
             r.best_at = best_at;
             r.meta = best_meta;
             r.graph6 = best_witness;
-            r.last_emitted_g6 = last_emitted;
+            r.best_emitted = (emitted_g6.count(best_witness) > 0);
             return r;
         };
 
-        if (best <= 1 && best <= cfg.candidate_threshold) {
-            RunResult snap = make_snapshot();
+        auto maybe_emit_current = [&](int64_t step_now, int now_bad) {
+            if (now_bad > cfg.candidate_threshold) return;
+            if (now_bad >= 2 && emitted_ge2 >= 32) return;
+            if (has_last_low && graph[1] == last_low_g) return;
+            last_low_g = graph[1];
+            has_last_low = true;
+            std::string g6 = encode();
+            if (!emitted_g6.insert(g6).second) return;
+            if (now_bad >= 2) ++emitted_ge2;
+            RunResult snap;
+            snap.n = n;
+            snap.seed = run_seed_val;
+            snap.steps_budget = cfg.steps;
+            snap.performed = performed;
+            snap.kicks = kicks;
+            snap.restarts = restarts;
+            snap.initial_bad = initial_bad;
+            snap.best_bad = now_bad;
+            snap.best_at = step_now;
+            snap.meta = cur_meta;
+            snap.graph6 = std::move(g6);
+            snap.best_emitted = true;
             on_low(snap);
-            last_emitted = best_witness;
-        }
+        };
+
+        maybe_emit_current(0, initial_bad);
 
         std::vector<std::pair<int, int>> cand;
         cand.reserve(160);
@@ -784,19 +809,15 @@ struct Search2 {
             if (now_bad < best) {
                 best = now_bad;
                 best_at = step;
-                best_graph[0] = graph[0];
-                best_graph[1] = graph[1];
                 best_witness = encode();
                 best_meta = cur_meta;
                 anchor_graph[0] = graph[0];
                 anchor_graph[1] = graph[1];
                 anchor_bad = now_bad;
                 kicks_since_best_improve = 0;
-                if (best <= 1 && best <= cfg.candidate_threshold && best_witness != last_emitted) {
-                    RunResult snap = make_snapshot();
-                    on_low(snap);
-                    last_emitted = best_witness;
-                }
+            }
+            if (now_bad <= cfg.candidate_threshold) {
+                maybe_emit_current(step, now_bad);
             }
             if (now_bad < phase_best_bad) {
                 phase_best_bad = now_bad;
@@ -822,15 +843,11 @@ struct Search2 {
                     if (now_bad < best) {
                         best = now_bad;
                         best_at = step;
-                        best_graph[0] = graph[0];
-                        best_graph[1] = graph[1];
                         best_witness = encode();
                         best_meta = cur_meta;
-                        if (best <= 1 && best <= cfg.candidate_threshold && best_witness != last_emitted) {
-                            RunResult snap = make_snapshot();
-                            on_low(snap);
-                            last_emitted = best_witness;
-                        }
+                    }
+                    if (now_bad <= cfg.candidate_threshold) {
+                        maybe_emit_current(step, now_bad);
                     }
                     anchor_graph[0] = graph[0];
                     anchor_graph[1] = graph[1];
@@ -861,19 +878,15 @@ struct Search2 {
                     if (now_bad < best) {
                         best = now_bad;
                         best_at = step;
-                        best_graph[0] = graph[0];
-                        best_graph[1] = graph[1];
                         best_witness = encode();
                         best_meta = cur_meta;
                         anchor_graph[0] = graph[0];
                         anchor_graph[1] = graph[1];
                         anchor_bad = now_bad;
                         kicks_since_best_improve = 0;
-                        if (best <= 1 && best <= cfg.candidate_threshold && best_witness != last_emitted) {
-                            RunResult snap = make_snapshot();
-                            on_low(snap);
-                            last_emitted = best_witness;
-                        }
+                    }
+                    if (now_bad <= cfg.candidate_threshold) {
+                        maybe_emit_current(step, now_bad);
                     }
                     phase_best_graph[0] = graph[0];
                     phase_best_graph[1] = graph[1];
@@ -883,8 +896,6 @@ struct Search2 {
             }
         }
 
-        // Preserve best_graph reference to avoid unused-variable warnings and keep state self-evident.
-        (void)best_graph;
         return make_snapshot();
     }
 };
@@ -1026,14 +1037,22 @@ Config parse_args(int argc, char** argv) {
     if (cfg.steps < 0 || cfg.steps > 1000000000LL) throw std::runtime_error("--steps out of range");
     if (cfg.noise_pct < 0 || cfg.noise_pct > 100) throw std::runtime_error("--noise-pct must be in 0..100");
     if (cfg.perturb < 0 || cfg.perturb > 861) throw std::runtime_error("--perturb must be in 0..861");
-    if (cfg.tabu_min < 0 || cfg.tabu_max < cfg.tabu_min) throw std::runtime_error("invalid tabu tenure range");
+    if (cfg.tabu_min < 0 || cfg.tabu_max < cfg.tabu_min || cfg.tabu_max > 1000000) {
+        throw std::runtime_error("invalid tabu tenure range");
+    }
     if (cfg.plateau < 0) throw std::runtime_error("--plateau must be >= 0");
-    if (cfg.kick_min < 1 || cfg.kick_max < cfg.kick_min) throw std::runtime_error("invalid kick range");
+    if (cfg.kick_min < 1 || cfg.kick_max < cfg.kick_min || cfg.kick_max > 903) {
+        throw std::runtime_error("invalid kick range");
+    }
     if (cfg.reseed_pct < 0 || cfg.reseed_pct > 100) throw std::runtime_error("--reseed-pct must be in 0..100");
     if (cfg.max_kicks_before_restart < 0) throw std::runtime_error("--max-kicks-before-restart must be >= 0");
     if (cfg.candidate_threshold < 0) throw std::runtime_error("--candidate-threshold must be >= 0");
-    if (cfg.stats_interval_sec <= 0.0) throw std::runtime_error("--stats-interval must be > 0");
-    if (cfg.max_seconds < 0.0) throw std::runtime_error("--max-seconds must be >= 0");
+    if (!std::isfinite(cfg.stats_interval_sec) || cfg.stats_interval_sec <= 0.0) {
+        throw std::runtime_error("--stats-interval must be finite and > 0");
+    }
+    if (!std::isfinite(cfg.max_seconds) || cfg.max_seconds < 0.0) {
+        throw std::runtime_error("--max-seconds must be finite and >= 0");
+    }
     if (cfg.max_runs < 0) throw std::runtime_error("--max-runs must be >= 0");
     if (cfg.core_index < -1) throw std::runtime_error("--core-index must be >= -1");
     if (cfg.init_mode != "auto" && cfg.init_mode != "core" && cfg.init_mode != "random") {
@@ -1086,11 +1105,16 @@ std::vector<CoreRecord> resolve_cores(const Config& cfg) {
 }
 
 void append_line(const std::filesystem::path& path, const std::string& line) {
-    std::ofstream ofs(path, std::ios::app);
+    std::ofstream ofs(path, std::ios::app | std::ios::binary);
     if (!ofs) {
         throw std::runtime_error("cannot open for append: " + path.string());
     }
-    ofs << line << '\n' << std::flush;
+    std::string payload;
+    payload.reserve(line.size() + 1);
+    payload.append(line);
+    payload.push_back('\n');
+    ofs.write(payload.data(), static_cast<std::streamsize>(payload.size()));
+    ofs.flush();
     if (!ofs) {
         throw std::runtime_error("write failed: " + path.string());
     }
@@ -1133,6 +1157,7 @@ int main(int argc, char** argv) {
 
         const U start_seed = cfg.seed;
         U current_seed = start_seed;
+        U last_seed = start_seed;
         int64_t runs_completed = 0;
         int64_t completed_steps = 0;
         int64_t completed_kicks = 0;
@@ -1146,7 +1171,7 @@ int main(int argc, char** argv) {
             return std::chrono::duration<double>(Clock::now() - start_tp).count();
         };
 
-        auto emit_stats = [&](int64_t cur_steps, int64_t cur_kicks, int64_t cur_restarts,
+        auto emit_stats = [&](U reported_seed, int64_t cur_steps, int64_t cur_kicks, int64_t cur_restarts,
                               int cur_best, const std::string& reason) {
             int overall = std::min(best_bad_overall, cur_best);
             if (overall == std::numeric_limits<int>::max()) overall = -1;
@@ -1154,7 +1179,7 @@ int main(int argc, char** argv) {
                 cfg,
                 elapsed_now(),
                 start_seed,
-                current_seed,
+                reported_seed,
                 runs_completed,
                 completed_steps + cur_steps,
                 completed_kicks + cur_kicks,
@@ -1176,6 +1201,7 @@ int main(int argc, char** argv) {
                 break;
             }
 
+            last_seed = current_seed;
             Search2 s(cfg.n, current_seed);
             auto on_tick = [&](int64_t cur_steps, int64_t cur_kicks, int64_t cur_restarts, int cur_best) -> bool {
                 if (g_stop_signal != 0) return false;
@@ -1191,7 +1217,7 @@ int main(int argc, char** argv) {
                         best_bad_overall = cur_best;
                         best_seed = current_seed;
                     }
-                    emit_stats(cur_steps, cur_kicks, cur_restarts, cur_best, "periodic");
+                    emit_stats(current_seed, cur_steps, cur_kicks, cur_restarts, cur_best, "periodic");
                     last_stats_tp = now;
                 }
                 return true;
@@ -1216,7 +1242,7 @@ int main(int argc, char** argv) {
                 best_bad_overall = res.best_bad;
                 best_seed = res.seed;
             }
-            if (res.best_bad <= cfg.candidate_threshold && res.graph6 != res.last_emitted_g6) {
+            if (res.best_bad <= cfg.candidate_threshold && !res.best_emitted) {
                 append_line(cand_path, format_candidate_json(res, cfg));
                 ++candidates_written;
             }
@@ -1225,7 +1251,7 @@ int main(int argc, char** argv) {
             if (g_stop_signal == 0 && !time_limit_hit) {
                 double since_stats = std::chrono::duration<double>(now - last_stats_tp).count();
                 if (since_stats >= cfg.stats_interval_sec) {
-                    emit_stats(0, 0, 0, best_bad_overall, "periodic");
+                    emit_stats(last_seed, 0, 0, 0, best_bad_overall, "periodic");
                     last_stats_tp = now;
                 }
             }
@@ -1248,7 +1274,7 @@ int main(int argc, char** argv) {
         } else if (cfg.max_runs > 0 && runs_completed >= cfg.max_runs) {
             reason = "max_runs";
         }
-        emit_stats(0, 0, 0, best_bad_overall, reason);
+        emit_stats(last_seed, 0, 0, 0, best_bad_overall, reason);
         return 0;
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

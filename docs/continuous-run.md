@@ -25,10 +25,10 @@ Use `c++` or `zig c++` with C++17:
 c++ -O3 -std=c++17 -Wall -Wextra -pedantic pilot/search2.cpp -o /tmp/fmgrid-search2
 ```
 
-Or with Zig:
+Or with Zig (including `~/opt/zig/zig` on servers without `g++`):
 
 ```sh
-zig c++ -O3 -std=c++17 -Wall -Wextra -pedantic pilot/search2.cpp -o /tmp/fmgrid-search2
+~/opt/zig/zig c++ -O3 -std=c++17 -Wall -Wextra -pedantic pilot/search2.cpp -o /tmp/fmgrid-search2
 ```
 
 Quick 10-second sample run:
@@ -130,4 +130,4 @@ ls -la "$OUT"/ALERT* 2>/dev/null || echo "no alerts yet"
 python3 -m unittest discover -s tests
 ```
 
-The C++ tests compile `pilot/search2.cpp` with `CXX` if set, or with the first compiler found among `c++`, `clang++`, `g++`, or `zig c++` on `PATH` (skipping only if no compiler is installed).
+The C++ tests compile `pilot/search2.cpp` with `CXX` if set, or with the first compiler found among `c++`, `clang++`, `g++`, `zig c++` on `PATH`, `$HOME/opt/zig/zig c++`, or `/home/bifrost/opt/zig/zig c++` (skipping only if no compiler is installed).
