@@ -1,0 +1,337 @@
+// Lower-symmetry R(5,5) search: 2-colourings of K_n that are invariant under a permutation sigma of
+// order p with exactly one fixed point (n = 1 + p*m, p odd prime, e.g. 43 = 1 + 7*6 = 1 + 3*14).
+//
+// Vertex 0 is the fixed point. Vertex 1 + b*p + t is position t of block b; sigma maps t -> t+1 mod p.
+// Every edge orbit under <sigma> is one binary variable:
+//   (0, block b)                          m variables
+//   inside block b, distance d=1..(p-1)/2  m*(p-1)/2 variables
+//   blocks b<c, shift s=0..p-1             C(m,2)*p variables     (edge (b,t)-(c,t+s))
+// For n=43: p=7 gives 129 variables, p=3 gives 301 (instead of 903 free edges).
+//
+// The monochromatic K5 count is exact: every vertex in an orbit lies in the same number of mono K5s,
+// so total = (c(0) + p * sum_b c(first vertex of block b)) / 5, with c(v) = K4s in v's red
+// neighbourhood (red graph) + K4s in its blue neighbourhood (blue graph).
+//
+// Search: tabu over orbit flips (full neighbourhood), random noise moves, kicks on plateaus,
+// random restarts; runs seeds S, S+1, ... with --forever. Candidates (best graph of a run with
+// best_bad <= --candidate-threshold) go to OUT/candidates.jsonl in a form pilot/watch.py verifies.
+//
+// Build: c++ -O3 -std=c++17 -Wall -Wextra -pedantic pilot/symsearch.cpp -o /tmp/fmgrid-symsearch
+// Self-test: /tmp/fmgrid-symsearch --n 13 --p 3 --selftest 20   (prints graph6 + fast count per line)
+#include <atomic>
+#include <chrono>
+#include <cerrno>
+#include <cinttypes>
+#include <csignal>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+using U64 = uint64_t;
+
+static std::atomic<bool> g_stop{false};
+static void on_signal(int) { g_stop = true; }
+
+struct Rng {  // splitmix64
+    U64 s;
+    explicit Rng(U64 seed) : s(seed) {}
+    U64 next() {
+        U64 z = (s += 0x9E3779B97F4A7C15ULL);
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+        return z ^ (z >> 31);
+    }
+    int below(int k) { return static_cast<int>(next() % static_cast<U64>(k)); }
+};
+
+struct Cfg {
+    int n = 43, p = 7;
+    U64 seed = 1;
+    long long steps = 200000;
+    int tabu_min = 5, tabu_max = 15, noise_pct = 2, plateau = 300, kick_min = 2, kick_max = 6;
+    int max_kicks_before_restart = 10, candidate_threshold = 2;
+    bool forever = false;
+    double max_seconds = 0, stats_interval = 60;
+    long long max_runs = 0;
+    int selftest = 0;
+    std::string out, note;
+};
+
+struct Sym {
+    int n, p, m, nv;
+    std::vector<int> orbit_of;                 // n*n -> variable index (-1 on diagonal)
+    std::vector<std::vector<std::pair<int, int>>> edges;  // variable -> its edges
+    std::vector<int> reps;                     // representative vertices: 0, then first of each block
+    std::vector<U64> red;                      // adjacency rows of the red graph
+    std::vector<int> var;                      // current colour of each variable (1 = red)
+
+    Sym(int n_, int p_) : n(n_), p(p_) {
+        if (p < 3 || p % 2 == 0) throw std::runtime_error("--p must be odd and >= 3");
+        if (n > 63 || (n - 1) % p != 0) throw std::runtime_error("--n must be 1 + p*m and <= 63");
+        m = (n - 1) / p;
+        orbit_of.assign(n * n, -1);
+        auto vx = [&](int b, int t) { return 1 + b * p + ((t % p) + p) % p; };
+        auto add = [&](int u, int v, int id) {
+            if (orbit_of[u * n + v] != -1) throw std::runtime_error("orbit overlap (bug)");
+            orbit_of[u * n + v] = orbit_of[v * n + u] = id;
+            edges[id].push_back({u, v});
+        };
+        int id = 0;
+        for (int b = 0; b < m; ++b, ++id) {
+            edges.emplace_back();
+            for (int t = 0; t < p; ++t) add(0, vx(b, t), id);
+        }
+        for (int b = 0; b < m; ++b)
+            for (int d = 1; d <= (p - 1) / 2; ++d, ++id) {
+                edges.emplace_back();
+                for (int t = 0; t < p; ++t) add(vx(b, t), vx(b, t + d), id);
+            }
+        for (int b = 0; b < m; ++b)
+            for (int c = b + 1; c < m; ++c)
+                for (int s = 0; s < p; ++s, ++id) {
+                    edges.emplace_back();
+                    for (int t = 0; t < p; ++t) add(vx(b, t), vx(c, t + s), id);
+                }
+        nv = id;
+        for (int u = 0; u < n; ++u)
+            for (int v = 0; v < n; ++v)
+                if (u != v && orbit_of[u * n + v] < 0) throw std::runtime_error("edge without orbit (bug)");
+        reps.push_back(0);
+        for (int b = 0; b < m; ++b) reps.push_back(vx(b, 0));
+        red.assign(n, 0);
+        var.assign(nv, 0);
+    }
+
+    void set_all(const std::vector<int>& vals) {
+        var = vals;
+        std::fill(red.begin(), red.end(), 0);
+        for (int i = 0; i < nv; ++i)
+            if (var[i])
+                for (auto& e : edges[i]) { red[e.first] |= U64(1) << e.second; red[e.second] |= U64(1) << e.first; }
+    }
+    void flip(int i) {
+        var[i] ^= 1;
+        for (auto& e : edges[i]) { red[e.first] ^= U64(1) << e.second; red[e.second] ^= U64(1) << e.first; }
+    }
+
+    static long long k4_in(const U64* adj, U64 nb) {
+        long long total = 0;
+        for (U64 as = nb; as; as &= as - 1) {
+            int a = __builtin_ctzll(as);
+            U64 na = adj[a] & nb & ~((U64(2) << a) - 1);
+            for (U64 bs = na; bs; bs &= bs - 1) {
+                int b = __builtin_ctzll(bs);
+                U64 nab = na & adj[b] & ~((U64(2) << b) - 1);
+                for (U64 cs = nab; cs; cs &= cs - 1) {
+                    int c = __builtin_ctzll(cs);
+                    total += __builtin_popcountll(nab & adj[c] & ~((U64(2) << c) - 1));
+                }
+            }
+        }
+        return total;
+    }
+
+    long long count() const {
+        U64 full = (n == 64) ? ~U64(0) : ((U64(1) << n) - 1);
+        U64 blue[64];
+        for (int v = 0; v < n; ++v) blue[v] = full & ~red[v] & ~(U64(1) << v);
+        long long s = 0;
+        for (size_t r = 0; r < reps.size(); ++r) {
+            int v = reps[r];
+            long long cv = k4_in(red.data(), red[v]) + k4_in(blue, blue[v]);
+            s += (r == 0) ? cv : cv * p;
+        }
+        if (s % 5 != 0) throw std::runtime_error("count not divisible by 5 (bug)");
+        return s / 5;
+    }
+
+    std::string graph6() const {
+        std::string g(1, static_cast<char>(n + 63));
+        int acc = 0, nb = 0;
+        for (int j = 1; j < n; ++j)
+            for (int i = 0; i < j; ++i) {
+                acc = (acc << 1) | static_cast<int>((red[i] >> j) & 1);
+                if (++nb == 6) { g.push_back(static_cast<char>(acc + 63)); acc = 0; nb = 0; }
+            }
+        if (nb) g.push_back(static_cast<char>((acc << (6 - nb)) + 63));
+        return g;
+    }
+};
+
+// JSON string body: graph6 uses chars 63..126, which include '\\' (92); notes may hold anything.
+static std::string json_esc(const std::string& s) {
+    std::string o;
+    for (unsigned char ch : s) {
+        if (ch == '"' || ch == '\\') { o.push_back('\\'); o.push_back(static_cast<char>(ch)); }
+        else if (ch < 0x20) { char b[8]; std::snprintf(b, sizeof b, "\\u%04x", ch); o += b; }
+        else o.push_back(static_cast<char>(ch));
+    }
+    return o;
+}
+
+static std::string now_utc() {
+    char buf[32];
+    std::time_t t = std::time(nullptr);
+    std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%SZ", std::gmtime(&t));
+    return buf;
+}
+
+struct RunOut { long long best = -1, best_at = 0, performed = 0, kicks = 0, restarts = 0; std::string g6; };
+
+static RunOut run_seed(Sym& S, const Cfg& c, U64 seed) {
+    Rng rng(seed * 0x2545F4914F6CDD1DULL + 0x1234567ULL);
+    auto randomize = [&]() {
+        std::vector<int> v(S.nv);
+        for (auto& x : v) x = static_cast<int>(rng.next() & 1);
+        S.set_all(v);
+    };
+    randomize();
+    long long cur = S.count();
+    RunOut out;
+    out.best = cur; out.g6 = S.graph6();
+    std::vector<long long> tabu_until(S.nv, 0);
+    long long since_improve = 0, kicks_no_gain = 0, run_best = cur;
+    for (long long step = 1; step <= c.steps && !g_stop; ++step) {
+        out.performed = step;
+        int pick = -1; long long pick_val = 0;
+        if (rng.below(100) < c.noise_pct) {
+            pick = rng.below(S.nv);
+            S.flip(pick); pick_val = S.count(); S.flip(pick);
+        } else {
+            int ties = 0;
+            for (int i = 0; i < S.nv; ++i) {
+                S.flip(i); long long v = S.count(); S.flip(i);
+                bool allowed = tabu_until[i] <= step || v < out.best;
+                if (!allowed) continue;
+                if (pick < 0 || v < pick_val) { pick = i; pick_val = v; ties = 1; }
+                else if (v == pick_val && rng.below(++ties) == 0) pick = i;
+            }
+            if (pick < 0) pick = rng.below(S.nv), S.flip(pick), pick_val = S.count(), S.flip(pick);
+        }
+        S.flip(pick); cur = pick_val;
+        tabu_until[pick] = step + c.tabu_min + rng.below(c.tabu_max - c.tabu_min + 1);
+        if (cur < out.best) { out.best = cur; out.best_at = step; out.g6 = S.graph6(); }
+        if (cur < run_best) { run_best = cur; since_improve = 0; kicks_no_gain = 0; } else ++since_improve;
+        if (out.best == 0) break;
+        if (since_improve >= c.plateau) {
+            if (++kicks_no_gain > c.max_kicks_before_restart) {
+                randomize(); ++out.restarts; kicks_no_gain = 0;
+            } else {
+                int k = c.kick_min + rng.below(c.kick_max - c.kick_min + 1);
+                for (int j = 0; j < k; ++j) S.flip(rng.below(S.nv));
+                ++out.kicks;
+            }
+            cur = S.count(); run_best = cur; since_improve = 0;
+            std::fill(tabu_until.begin(), tabu_until.end(), 0);
+        }
+    }
+    return out;
+}
+
+static long long parse_ll(const char* s, const char* name) {
+    char* e = nullptr; errno = 0;
+    long long v = std::strtoll(s, &e, 10);
+    if (errno || !e || *e) throw std::runtime_error(std::string("bad integer for ") + name);
+    return v;
+}
+
+int main(int argc, char** argv) {
+    try {
+        Cfg c;
+        for (int i = 1; i < argc; ++i) {
+            std::string a = argv[i];
+            auto val = [&](const char* nm) { if (i + 1 >= argc) throw std::runtime_error(std::string("missing value for ") + nm); return argv[++i]; };
+            if (a == "--n") c.n = static_cast<int>(parse_ll(val("--n"), "--n"));
+            else if (a == "--p") c.p = static_cast<int>(parse_ll(val("--p"), "--p"));
+            else if (a == "--seed") c.seed = static_cast<U64>(parse_ll(val("--seed"), "--seed"));
+            else if (a == "--steps") c.steps = parse_ll(val("--steps"), "--steps");
+            else if (a == "--tabu-min") c.tabu_min = static_cast<int>(parse_ll(val("--tabu-min"), "--tabu-min"));
+            else if (a == "--tabu-max") c.tabu_max = static_cast<int>(parse_ll(val("--tabu-max"), "--tabu-max"));
+            else if (a == "--noise-pct") c.noise_pct = static_cast<int>(parse_ll(val("--noise-pct"), "--noise-pct"));
+            else if (a == "--plateau") c.plateau = static_cast<int>(parse_ll(val("--plateau"), "--plateau"));
+            else if (a == "--kick-min") c.kick_min = static_cast<int>(parse_ll(val("--kick-min"), "--kick-min"));
+            else if (a == "--kick-max") c.kick_max = static_cast<int>(parse_ll(val("--kick-max"), "--kick-max"));
+            else if (a == "--max-kicks-before-restart") c.max_kicks_before_restart = static_cast<int>(parse_ll(val("--max-kicks-before-restart"), "--max-kicks-before-restart"));
+            else if (a == "--candidate-threshold") c.candidate_threshold = static_cast<int>(parse_ll(val("--candidate-threshold"), "--candidate-threshold"));
+            else if (a == "--forever") c.forever = true;
+            else if (a == "--max-seconds") c.max_seconds = std::atof(val("--max-seconds"));
+            else if (a == "--max-runs") c.max_runs = parse_ll(val("--max-runs"), "--max-runs");
+            else if (a == "--stats-interval") c.stats_interval = std::atof(val("--stats-interval"));
+            else if (a == "--out") c.out = val("--out");
+            else if (a == "--threads-note") c.note = val("--threads-note");
+            else if (a == "--selftest") c.selftest = static_cast<int>(parse_ll(val("--selftest"), "--selftest"));
+            else throw std::runtime_error("unknown option " + a);
+        }
+        if (c.tabu_min < 0 || c.tabu_max < c.tabu_min) throw std::runtime_error("bad tabu range");
+        if (c.kick_min < 1 || c.kick_max < c.kick_min) throw std::runtime_error("bad kick range");
+        if (c.noise_pct < 0 || c.noise_pct > 100) throw std::runtime_error("--noise-pct must be 0..100");
+        if (c.plateau < 1 || c.steps < 1) throw std::runtime_error("--plateau and --steps must be >= 1");
+        Sym S(c.n, c.p);
+
+        if (c.selftest > 0) {  // random symmetric colourings: graph6 and fast count, one JSON per line
+            Rng rng(c.seed);
+            for (int k = 0; k < c.selftest; ++k) {
+                std::vector<int> v(S.nv);
+                int dens = 1 + rng.below(99);
+                for (auto& x : v) x = rng.below(100) < dens ? 1 : 0;
+                S.set_all(v);
+                std::printf("{\"graph6\":\"%s\",\"count\":%lld,\"vars\":%d}\n", json_esc(S.graph6()).c_str(), S.count(), S.nv);
+            }
+            return 0;
+        }
+        if (c.out.empty()) throw std::runtime_error("--out DIR is required");
+        std::signal(SIGTERM, on_signal);
+        std::signal(SIGINT, on_signal);
+        std::ofstream cand(c.out + "/candidates.jsonl", std::ios::app);
+        std::ofstream stats(c.out + "/stats.jsonl", std::ios::app);
+        if (!cand || !stats) throw std::runtime_error("cannot open output files in " + c.out);
+
+        auto t0 = std::chrono::steady_clock::now();
+        auto secs = [&]() { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
+        double last_stats = 0;
+        long long runs = 0, total_steps = 0, cands = 0, best_overall = -1;
+        U64 best_seed = c.seed, seed = c.seed;
+        std::vector<long long> hist(16, 0);  // run bests: 0..14, 15 = 15 or more
+        auto write_stats = [&](const char* reason) {
+            stats << "{\"schema\":\"fmgrid-sym-stats-v1\",\"ts_utc\":\"" << now_utc() << "\",\"n\":" << c.n << ",\"p\":" << c.p
+                  << ",\"vars\":" << S.nv << ",\"elapsed_sec\":" << secs() << ",\"threads_note\":\"" << json_esc(c.note)
+                  << "\",\"start_seed\":\"" << c.seed << "\",\"current_seed\":\"" << seed << "\",\"runs_completed\":" << runs
+                  << ",\"total_steps\":" << total_steps << ",\"candidates_written\":" << cands
+                  << ",\"best_bad_overall\":" << best_overall << ",\"best_seed\":\"" << best_seed << "\",\"run_best_hist\":[";
+            for (size_t i = 0; i < hist.size(); ++i) stats << (i ? "," : "") << hist[i];
+            stats << "],\"stop_reason\":\"" << reason << "\"}\n";
+            stats.flush();
+        };
+        while (!g_stop) {
+            RunOut r = run_seed(S, c, seed);
+            ++runs; total_steps += r.performed;
+            ++hist[r.best < 15 ? r.best : 15];
+            if (best_overall < 0 || r.best < best_overall) { best_overall = r.best; best_seed = seed; }
+            if (r.best <= c.candidate_threshold) {
+                cand << "{\"schema\":\"fmgrid-sym-v1\",\"n\":" << c.n << ",\"p\":" << c.p << ",\"seed\":\"" << seed
+                     << "\",\"steps\":" << c.steps << ",\"performed\":" << r.performed << ",\"kicks\":" << r.kicks
+                     << ",\"restarts\":" << r.restarts << ",\"best_bad\":" << r.best << ",\"best_at\":" << r.best_at
+                     << ",\"graph6\":\"" << json_esc(r.g6) << "\",\"threads_note\":\"" << json_esc(c.note) << "\",\"ts_utc\":\"" << now_utc() << "\"}\n";
+                cand.flush();
+                ++cands;
+            }
+            if (!c.forever) break;
+            ++seed;
+            if (c.max_runs && runs >= c.max_runs) break;
+            if (c.max_seconds > 0 && secs() >= c.max_seconds) break;
+            if (secs() - last_stats >= c.stats_interval) { write_stats("periodic"); last_stats = secs(); }
+        }
+        write_stats(g_stop ? "sigterm" : "done");
+        return 0;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "symsearch: error: %s\n", e.what());
+        return 2;
+    }
+}
