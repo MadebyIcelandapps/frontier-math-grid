@@ -2,6 +2,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import random
 import sys
@@ -190,6 +191,96 @@ class WatchTest(unittest.TestCase):
             self.assertIn("notify-cmd failed", stderr_buf.getvalue())
             self.assertTrue((out_dir / "ALERT-1.json").is_file())
             self.assertTrue((out_dir / "verified.jsonl").is_file())
+
+    def _write_lines(self, path, lines):
+        with path.open("a", encoding="utf-8") as f:
+            for line in lines:
+                f.write(line + "\n")
+
+    def test_bad_line_is_logged_and_does_not_stop_later_lines(self):
+        zero, one, _, _ = make_synthetic_graphs()
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cand_path = out_dir / "candidates.jsonl"
+            self._write_lines(cand_path, [
+                "{not json",
+                json.dumps({"seed": "12", "best_bad": 0}),  # no graph6
+                json.dumps({"seed": "13", "best_bad": 1, "graph6": "garbage!!"}),
+                json.dumps({"seed": "14", "best_bad": 1, "graph6": verify_seeds.encode_graph6(one)}),
+            ])
+            watcher = watch.Watcher(out_dir=out_dir, controls={}, expected_n=10)
+            stderr_buf = io.StringIO()
+            with contextlib.redirect_stderr(stderr_buf):
+                processed = watcher.poll_once()
+            self.assertEqual(processed, 4)
+            errors = [json.loads(l) for l in (out_dir / "errors.jsonl").read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(len(errors), 3)
+            self.assertEqual([e["line_no"] for e in errors], [1, 2, 3])
+            self.assertTrue(all(e["error"] for e in errors))
+            self.assertTrue((out_dir / "ERROR").is_file())
+            # The good line after the bad ones still alerted.
+            p1 = json.loads((out_dir / "ALERT-1.json").read_text(encoding="utf-8"))
+            self.assertEqual(p1["classification"], "ONE")
+            self.assertEqual(p1["source"]["seed"], "14")
+
+    def test_first_error_notifies_with_error_class(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            marker = out_dir / "notified.log"
+            self._write_lines(out_dir / "candidates.jsonl", ["{bad", "{bad2"])
+            watcher = watch.Watcher(
+                out_dir=out_dir, controls={}, expected_n=10,
+                notify_cmd=f'printf "%s:%s\\n" "$FMGRID_ALERT_CLASS" "$FMGRID_ERROR_COUNT" >> "{marker}"',
+            )
+            with contextlib.redirect_stderr(io.StringIO()):
+                watcher.poll_once()
+            # Only the first error notifies (later ones are in errors.jsonl and the heartbeat).
+            self.assertEqual(marker.read_text(encoding="utf-8").splitlines(), ["ERROR:1"])
+
+    def test_offset_persists_across_restart_without_reprocessing(self):
+        _, one, two, _ = make_synthetic_graphs()
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cand_path = out_dir / "candidates.jsonl"
+            self._write_lines(cand_path, [json.dumps({"seed": "1", "best_bad": 2, "graph6": verify_seeds.encode_graph6(two)})])
+            w1 = watch.Watcher(out_dir=out_dir, controls={}, expected_n=10)
+            self.assertEqual(w1.poll_once(), 1)
+            self._write_lines(cand_path, [json.dumps({"seed": "2", "best_bad": 1, "graph6": verify_seeds.encode_graph6(one)})])
+            w2 = watch.Watcher(out_dir=out_dir, controls={}, expected_n=10)
+            self.assertEqual(w2.poll_once(), 1)
+            verified = (out_dir / "verified.jsonl").read_text(encoding="utf-8").splitlines()
+            self.assertEqual([json.loads(l)["seed"] for l in verified], ["1", "2"])
+            self.assertEqual(sorted(p.name for p in out_dir.glob("ALERT-*.json")), ["ALERT-1.json", "ALERT-2.json"])
+
+    def test_heartbeat_written_each_poll_with_counts(self):
+        _, one, two, other = make_synthetic_graphs()
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            watcher = watch.Watcher(out_dir=out_dir, controls={}, expected_n=10)
+            watcher.poll_once()  # no candidates file yet: heartbeat still written
+            hb = json.loads((out_dir / "watch-heartbeat.json").read_text(encoding="utf-8"))
+            self.assertEqual(hb["lines_processed"], 0)
+            self.assertEqual(hb["pid"], os.getpid())
+            self._write_lines(out_dir / "candidates.jsonl", [
+                json.dumps({"seed": "1", "best_bad": 6, "graph6": verify_seeds.encode_graph6(other)}),
+                json.dumps({"seed": "2", "best_bad": 1, "graph6": verify_seeds.encode_graph6(one)}),
+            ])
+            watcher.poll_once()
+            hb = json.loads((out_dir / "watch-heartbeat.json").read_text(encoding="utf-8"))
+            self.assertEqual(hb["lines_processed"], 2)
+            self.assertEqual(hb["by_class"], {"OTHER": 1, "ONE": 1})
+            self.assertEqual(hb["errors"], 0)
+            self.assertEqual(hb["alerts"], 1)
+
+    def test_compact_known_skips_known_two_rows_but_counts_them(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            self._write_lines(out_dir / "candidates.jsonl", [json.dumps(r) for r in self.real_43_two_rows[:3]])
+            watcher = watch.Watcher(out_dir=out_dir, controls=self.controls, expected_n=43, compact_known=True)
+            self.assertEqual(watcher.poll_once(), 3)
+            self.assertFalse((out_dir / "verified.jsonl").exists())
+            hb = json.loads((out_dir / "watch-heartbeat.json").read_text(encoding="utf-8"))
+            self.assertEqual(hb["by_class"], {"KNOWN_TWO": 3})
 
 
 if __name__ == "__main__":

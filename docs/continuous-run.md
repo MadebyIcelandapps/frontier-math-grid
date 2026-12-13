@@ -82,6 +82,13 @@ When `--notify-cmd` is triggered, the watcher passes alert fields via environmen
 - `FMGRID_ALERT_TXT`: absolute path to `DIR/ALERT`
 - `FMGRID_ALERT_GRAPH6`: candidate graph6 string
 
+Watcher robustness:
+
+- A bad candidate line (broken JSON, bad graph6, a brute-force mismatch) never stops the watcher: it goes to `DIR/errors.jsonl` and `DIR/ERROR`, and the first error (then every 1000th) calls `--notify-cmd` with `FMGRID_ALERT_CLASS=ERROR`, `FMGRID_ERROR_COUNT`, `FMGRID_ERROR_TEXT`.
+- `DIR/watch-state.json` keeps the read offset, so a restarted watcher never re-verifies or re-alerts old lines.
+- `DIR/watch-heartbeat.json` is rewritten on every poll (pid, time, lines processed, counts by class, errors, alerts). A heartbeat older than a few poll intervals means the watcher is dead.
+- `--compact-known` keeps `KNOWN_TWO` rows out of `verified.jsonl` (they are still counted in the heartbeat). Workers find the known 2-conflict graphs several times a second, so long runs should use it.
+
 ## 4. How novelty and controls work
 
 `pilot/novelty.py` builds the known 2-conflict control set directly from `pilot/results.jsonl` and `pilot/control-matches.jsonl`:

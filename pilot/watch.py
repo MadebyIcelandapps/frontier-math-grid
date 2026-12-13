@@ -60,12 +60,18 @@ class Watcher:
         expected_n=43,
         poll_interval=1.0,
         notify_timeout=30.0,
+        compact_known=False,
     ):
         self.out_dir = Path(out_dir)
         self.out_dir.mkdir(parents=True, exist_ok=True)
         self.candidates_path = self.out_dir / "candidates.jsonl"
         self.verified_path = self.out_dir / "verified.jsonl"
         self.alert_text_path = self.out_dir / "ALERT"
+        self.errors_path = self.out_dir / "errors.jsonl"
+        self.error_text_path = self.out_dir / "ERROR"
+        self.state_path = self.out_dir / "watch-state.json"
+        self.heartbeat_path = self.out_dir / "watch-heartbeat.json"
+        self.compact_known = bool(compact_known)
         self.controls = dict(controls)
         self.control_names = sorted(set(self.controls.values()))
         self.notify_cmd = notify_cmd
@@ -75,7 +81,68 @@ class Watcher:
         if self.notify_timeout <= 0:
             raise ValueError("notify_timeout must be > 0")
         self.offset = 0
+        self.line_no = 0
+        self.stats = {"lines_processed": 0, "errors": 0, "alerts": 0, "by_class": {}}
+        self._load_state()
         self.next_alert_id, self.alerted_keys = existing_alert_state(self.out_dir)
+
+    def _write_json_atomic(self, path, obj):
+        tmp = path.with_name("." + path.name + ".tmp")
+        tmp.write_text(json.dumps(obj, separators=(",", ":")) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+
+    def _candidates_ino(self):
+        try:
+            return self.candidates_path.stat().st_ino
+        except FileNotFoundError:
+            return None
+
+    def _load_state(self):
+        """Resume from DIR/watch-state.json so a restart never re-verifies or re-alerts old lines."""
+        if not self.state_path.exists():
+            return
+        st = json.loads(self.state_path.read_text(encoding="utf-8"))
+        if st.get("candidates_ino") == self._candidates_ino():
+            self.offset = int(st.get("offset", 0))
+            self.line_no = int(st.get("line_no", 0))
+        saved = st.get("stats")
+        if isinstance(saved, dict):
+            self.stats.update(saved)
+            self.stats["by_class"] = dict(saved.get("by_class", {}))
+
+    def _save_state(self):
+        self._write_json_atomic(self.state_path, {
+            "offset": self.offset,
+            "line_no": self.line_no,
+            "candidates_ino": self._candidates_ino(),
+            "stats": self.stats,
+        })
+
+    def _write_heartbeat(self):
+        hb = {"ts_utc": utc_now_iso(), "pid": os.getpid(), "offset": self.offset}
+        hb.update(self.stats)
+        self._write_json_atomic(self.heartbeat_path, hb)
+
+    def _record_error(self, line_no, raw_line, exc):
+        self.stats["errors"] += 1
+        row = {
+            "ts_utc": utc_now_iso(),
+            "line_no": line_no,
+            "error": f"{type(exc).__name__}: {exc}",
+            "line": raw_line[:2000],
+        }
+        self._append_jsonl(self.errors_path, row)
+        with self.error_text_path.open("a", encoding="utf-8") as f:
+            f.write(f"[{row['ts_utc']}] candidates.jsonl line {line_no}: {row['error']}\n")
+        print(f"watch.py: error on candidates.jsonl line {line_no}: {row['error']}", file=sys.stderr)
+        n = self.stats["errors"]
+        if n == 1 or n % 1000 == 0:
+            self._notify(f"ERROR line {line_no}", {
+                "FMGRID_ALERT_CLASS": "ERROR",
+                "FMGRID_ERROR_COUNT": str(n),
+                "FMGRID_ERROR_TEXT": row["error"],
+                "FMGRID_ALERT_TXT": str(self.error_text_path.resolve()),
+            })
 
     def _append_jsonl(self, path, obj):
         line = json.dumps(obj, separators=(",", ":")) + "\n"
@@ -151,29 +218,34 @@ class Watcher:
             f.write(text_entry)
             f.flush()
 
-        if self.notify_cmd:
-            env = os.environ.copy()
-            env["FMGRID_ALERT_ID"] = str(alert_id)
-            env["FMGRID_ALERT_CLASS"] = cls
-            env["FMGRID_ALERT_BAD"] = str(res["total_bad"])
-            env["FMGRID_ALERT_JSON"] = str(alert_json_path.resolve())
-            env["FMGRID_ALERT_TXT"] = str(self.alert_text_path.resolve())
-            env["FMGRID_ALERT_GRAPH6"] = res["graph6"]
-            try:
-                subprocess.run(
-                    self.notify_cmd,
-                    shell=True,
-                    env=env,
-                    timeout=self.notify_timeout,
-                    check=False,
-                )
-            except (subprocess.TimeoutExpired, OSError) as exc:
-                print(
-                    f"watch.py: warning: notify-cmd failed for ALERT-{alert_id}: {exc}",
-                    file=sys.stderr,
-                )
-
+        self._notify(f"ALERT-{alert_id}", {
+            "FMGRID_ALERT_ID": str(alert_id),
+            "FMGRID_ALERT_CLASS": cls,
+            "FMGRID_ALERT_BAD": str(res["total_bad"]),
+            "FMGRID_ALERT_JSON": str(alert_json_path.resolve()),
+            "FMGRID_ALERT_TXT": str(self.alert_text_path.resolve()),
+            "FMGRID_ALERT_GRAPH6": res["graph6"],
+        })
         return alert_json_path
+
+    def _notify(self, label, extra_env):
+        if not self.notify_cmd:
+            return
+        env = os.environ.copy()
+        env.update(extra_env)
+        try:
+            subprocess.run(
+                self.notify_cmd,
+                shell=True,
+                env=env,
+                timeout=self.notify_timeout,
+                check=False,
+            )
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            print(
+                f"watch.py: warning: notify-cmd failed for {label}: {exc}",
+                file=sys.stderr,
+            )
 
     def process_line(self, raw_line):
         rec = json.loads(raw_line)
@@ -189,6 +261,12 @@ class Watcher:
         alert_path = None
         if res["classification"] in ALERT_CLASSES:
             alert_path = self._emit_alert(res, rec)
+            if alert_path is not None:
+                self.stats["alerts"] += 1
+        by_class = self.stats["by_class"]
+        by_class[res["classification"]] = by_class.get(res["classification"], 0) + 1
+        if self.compact_known and res["classification"] == "KNOWN_TWO":
+            return None
 
         verified_row = {
             "ts_utc": utc_now_iso(),
@@ -213,11 +291,18 @@ class Watcher:
 
     def poll_once(self):
         """Process all newly appended complete lines from DIR/candidates.jsonl."""
+        try:
+            return self._poll_once()
+        finally:
+            self._write_heartbeat()
+
+    def _poll_once(self):
         if not self.candidates_path.exists():
             return 0
         size = self.candidates_path.stat().st_size
         if size < self.offset:
             self.offset = 0
+            self.line_no = 0
         if size == self.offset:
             return 0
         with self.candidates_path.open("rb") as f:
@@ -229,11 +314,17 @@ class Watcher:
         complete = chunk[: last_nl + 1]
         processed = 0
         for raw_line in complete.splitlines(keepends=True):
-            s = raw_line.decode("utf-8").strip()
+            self.line_no += 1
+            s = raw_line.decode("utf-8", errors="replace").strip()
             if s:
-                self.process_line(s)
+                try:
+                    self.process_line(s)
+                except Exception as exc:  # one bad line must not stop the watcher; it is logged loudly
+                    self._record_error(self.line_no, s, exc)
                 processed += 1
+                self.stats["lines_processed"] += 1
             self.offset += len(raw_line)
+            self._save_state()
         return processed
 
     def run_forever(self, should_stop):
@@ -269,6 +360,11 @@ def main():
         type=float,
         default=1.0,
         help="Seconds between file polls when idle (default 1.0)",
+    )
+    parser.add_argument(
+        "--compact-known",
+        action="store_true",
+        help="Do not write KNOWN_TWO rows to verified.jsonl (still counted in watch-heartbeat.json)",
     )
     parser.add_argument(
         "--once",
@@ -310,6 +406,7 @@ def main():
         notify_cmd=args.notify_cmd,
         expected_n=43,
         poll_interval=args.poll_interval,
+        compact_known=args.compact_known,
     )
     if args.once:
         watcher.poll_once()
