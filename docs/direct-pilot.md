@@ -14,9 +14,9 @@ For each step, pick a random monochromatic five-set and choose the edge flip tha
 | Exoo core, 12 disturbed edges, plus random vertex | 43 | 8 | 0 | 2 |
 | Random | 43 | 8 | 0 | 200 |
 
-All 16 Exoo-seeded order-43 runs reduced their starting scores to two and then stayed at that best score; both perturb levels reached the same floor. Among the score-two outputs, degree multisets give at least two distinct candidates even after allowing vertex relabeling and color swap. This is not a count of isomorphism classes or evidence of a new Ramsey bound. Recovering from perturbations is a smoke test: the random starts did not rediscover a valid order-42 graph, and there is no claim that recovery uncovered any new core.
+Every score-two output matches a published control under vertex relabeling and, where needed, color swap: six match the Exoo control, and ten match the control equivalent to [Molnár et al.'s 2018 example](https://arxiv.org/abs/1801.06620). See [the two control recipes](https://rstation.ai/problems/ramsey_5_5/papers/17). The eight scores of zero at order 42 all match the Exoo seed. These are recovered references, not new structures. We checked each supplied matching permutation on every unordered vertex pair; the exact matches are in `pilot/control-matches.jsonl`.
 
-**Decision:** don't scale this worker out yet. Before a volunteer round, compare a more diverse set of 42-vertex starting structures and test a search move that can escape this two-conflict plateau. Keep the same verifier and fixed-budget comparisons.
+**Decision:** don't scale this worker out. Before a volunteer round, compare more diverse starting structures and test a search move that can escape the basin of the two known controls. Keep the same verifier and fixed-budget comparisons.
 
 ## Reproduce
 
@@ -27,6 +27,8 @@ c++ -O3 -std=c++17 -Wall -Wextra -pedantic pilot/search.cpp -o /tmp/fmgrid-pilot
 python3 pilot/batch.py /tmp/fmgrid-pilot > /tmp/fmgrid-results.jsonl
 cmp pilot/results.jsonl /tmp/fmgrid-results.jsonl
 python3 pilot/verify.py /tmp/fmgrid-results.jsonl
+python3 pilot/compare_known.py > /tmp/fmgrid-control-matches.jsonl
+cmp pilot/control-matches.jsonl /tmp/fmgrid-control-matches.jsonl
 ```
 
 To run just one work unit:
