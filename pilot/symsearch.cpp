@@ -18,6 +18,7 @@
 //
 // Build: c++ -O3 -std=c++17 -Wall -Wextra -pedantic pilot/symsearch.cpp -o /tmp/fmgrid-symsearch
 // Self-test: /tmp/fmgrid-symsearch --n 13 --p 3 --selftest 20   (prints graph6 + fast count per line)
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cerrno>
@@ -56,7 +57,8 @@ struct Cfg {
     U64 seed = 1;
     long long steps = 200000;
     int tabu_min = 5, tabu_max = 15, noise_pct = 2, plateau = 300, kick_min = 2, kick_max = 6;
-    int max_kicks_before_restart = 10, candidate_threshold = 2;
+    int max_kicks_before_restart = 10, candidate_threshold = 2, screen = 0;
+    bool selftest_screen = false;
     bool forever = false;
     double max_seconds = 0, stats_interval = 60;
     long long max_runs = 0;
@@ -138,6 +140,36 @@ struct Sym {
         return total;
     }
 
+    static long long k3_in(const U64* adj, U64 nb) {
+        long long total = 0;
+        for (U64 as = nb; as; as &= as - 1) {
+            int a = __builtin_ctzll(as);
+            U64 na = adj[a] & nb & ~((U64(2) << a) - 1);
+            for (U64 bs = na; bs; bs &= bs - 1) {
+                int b = __builtin_ctzll(bs);
+                total += __builtin_popcountll(na & adj[b] & ~((U64(2) << b) - 1));
+            }
+        }
+        return total;
+    }
+
+    // Cheap estimate of count-after-flip minus count-now for orbit i: p times the change in mono K5s
+    // through its first edge alone. Exact when no mono K5 holds two edges of the orbit; only used to
+    // rank moves, never reported.
+    long long estimate(int i, U64* blue) const {
+        U64 full = (n == 64) ? ~U64(0) : ((U64(1) << n) - 1);
+        for (int v = 0; v < n; ++v) blue[v] = full & ~red[v] & ~(U64(1) << v);
+        return estimate_with(i, blue);
+    }
+    long long estimate_with(int i, const U64* blue) const {
+        int u = edges[i][0].first, v = edges[i][0].second;
+        U64 bu = U64(1) << u, bv = U64(1) << v;
+        U64 rc = red[u] & red[v] & ~bu & ~bv, bc = blue[u] & blue[v] & ~bu & ~bv;
+        long long through_red = k3_in(red.data(), rc), through_blue = k3_in(blue, bc);
+        return var[i] ? static_cast<long long>(p) * (through_blue - through_red)
+                      : static_cast<long long>(p) * (through_red - through_blue);
+    }
+
     long long count() const {
         U64 full = (n == 64) ? ~U64(0) : ((U64(1) << n) - 1);
         U64 blue[64];
@@ -197,6 +229,10 @@ static RunOut run_seed(Sym& S, const Cfg& c, U64 seed) {
     RunOut out;
     out.best = cur; out.g6 = S.graph6();
     std::vector<long long> tabu_until(S.nv, 0);
+    struct Ranked { long long est, tie; int i; bool operator<(const Ranked& o) const { return est != o.est ? est < o.est : tie < o.tie; } };
+    std::vector<Ranked> ranked;
+    ranked.reserve(static_cast<size_t>(S.nv));
+    U64 blue[64];
     long long since_improve = 0, kicks_no_gain = 0, run_best = cur;
     for (long long step = 1; step <= c.steps && !g_stop; ++step) {
         out.performed = step;
@@ -204,6 +240,26 @@ static RunOut run_seed(Sym& S, const Cfg& c, U64 seed) {
         if (rng.below(100) < c.noise_pct) {
             pick = rng.below(S.nv);
             S.flip(pick); pick_val = S.count(); S.flip(pick);
+        } else if (c.screen > 0) {
+            // rank allowed moves by the cheap estimate, count only the best c.screen exactly
+            U64 full = (S.n == 64) ? ~U64(0) : ((U64(1) << S.n) - 1);
+            for (int v = 0; v < S.n; ++v) blue[v] = full & ~S.red[v] & ~(U64(1) << v);
+            ranked.clear();
+            for (int i = 0; i < S.nv; ++i) {
+                long long e = S.estimate_with(i, blue);
+                bool allowed = tabu_until[i] <= step || cur + e < out.best;
+                if (allowed) ranked.push_back({e, static_cast<long long>(rng.next() >> 1), i});
+            }
+            size_t k = std::min(ranked.size(), static_cast<size_t>(c.screen));
+            std::partial_sort(ranked.begin(), ranked.begin() + static_cast<long>(k), ranked.end());
+            int ties = 0;
+            for (size_t r = 0; r < k; ++r) {
+                int i = ranked[r].i;
+                S.flip(i); long long v = S.count(); S.flip(i);
+                if (pick < 0 || v < pick_val) { pick = i; pick_val = v; ties = 1; }
+                else if (v == pick_val && rng.below(++ties) == 0) pick = i;
+            }
+            if (pick < 0) pick = rng.below(S.nv), S.flip(pick), pick_val = S.count(), S.flip(pick);
         } else {
             int ties = 0;
             for (int i = 0; i < S.nv; ++i) {
@@ -260,6 +316,8 @@ int main(int argc, char** argv) {
             else if (a == "--kick-max") c.kick_max = static_cast<int>(parse_ll(val("--kick-max"), "--kick-max"));
             else if (a == "--max-kicks-before-restart") c.max_kicks_before_restart = static_cast<int>(parse_ll(val("--max-kicks-before-restart"), "--max-kicks-before-restart"));
             else if (a == "--candidate-threshold") c.candidate_threshold = static_cast<int>(parse_ll(val("--candidate-threshold"), "--candidate-threshold"));
+            else if (a == "--screen") c.screen = static_cast<int>(parse_ll(val("--screen"), "--screen"));
+            else if (a == "--selftest-screen") c.selftest_screen = true;
             else if (a == "--forever") c.forever = true;
             else if (a == "--max-seconds") c.max_seconds = std::atof(val("--max-seconds"));
             else if (a == "--max-runs") c.max_runs = parse_ll(val("--max-runs"), "--max-runs");
@@ -272,6 +330,7 @@ int main(int argc, char** argv) {
         if (c.tabu_min < 0 || c.tabu_max < c.tabu_min) throw std::runtime_error("bad tabu range");
         if (c.kick_min < 1 || c.kick_max < c.kick_min) throw std::runtime_error("bad kick range");
         if (c.noise_pct < 0 || c.noise_pct > 100) throw std::runtime_error("--noise-pct must be 0..100");
+        if (c.screen < 0) throw std::runtime_error("--screen must be >= 0 (0 = count every move exactly)");
         if (c.plateau < 1 || c.steps < 1) throw std::runtime_error("--plateau and --steps must be >= 1");
         Sym S(c.n, c.p);
 
@@ -282,6 +341,15 @@ int main(int argc, char** argv) {
                 int dens = 1 + rng.below(99);
                 for (auto& x : v) x = rng.below(100) < dens ? 1 : 0;
                 S.set_all(v);
+                if (c.selftest_screen) {  // estimate per orbit, with the edge it is based on
+                    U64 blue[64];
+                    std::printf("{\"graph6\":\"%s\",\"orbits\":[", json_esc(S.graph6()).c_str());
+                    for (int i = 0; i < S.nv; ++i)
+                        std::printf("%s{\"edge\":[%d,%d],\"est\":%lld}", i ? "," : "", S.edges[i][0].first,
+                                    S.edges[i][0].second, S.estimate(i, blue));
+                    std::printf("]}\n");
+                    continue;
+                }
                 std::printf("{\"graph6\":\"%s\",\"count\":%lld,\"vars\":%d}\n", json_esc(S.graph6()).c_str(), S.count(), S.nv);
             }
             return 0;

@@ -30,6 +30,16 @@ def is_invariant(adj, n, p):
     return True
 
 
+def mono_k5_through(adj, u, v):
+    """Monochromatic K5s that contain edge uv, by brute force over the other 3 vertices."""
+    import itertools
+    n = len(adj)
+    col = (adj[u] >> v) & 1
+    same = lambda a, b: ((adj[a] >> b) & 1) == col  # noqa: E731
+    rest = [w for w in range(n) if w not in (u, v) and same(u, w) and same(v, w)]
+    return sum(1 for a, b, c in itertools.combinations(rest, 3) if same(a, b) and same(a, c) and same(b, c))
+
+
 class SymSearchTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -94,6 +104,45 @@ class SymSearchTest(unittest.TestCase):
         self.assertEqual(stats[-1]["runs_completed"], 3)
         self.assertEqual(stats[-1]["best_bad_overall"], 0)
         self.assertEqual(sum(stats[-1]["run_best_hist"]), 3)
+
+    def test_screened_search_finds_verified_zero_and_reports_exact_counts(self):
+        # --screen K ranks moves by a cheap estimate and counts only the top K exactly; whatever it
+        # reports must still be the exact count (checked by brute force), and it must still solve K22.
+        with tempfile.TemporaryDirectory() as d:
+            self.run_bin("--n", 22, "--p", 3, "--seed", 11, "--steps", 2000, "--forever", "--screen", 4,
+                         "--max-runs", 3, "--candidate-threshold", 0, "--out", d, "--threads-note", "t")
+            cands = [json.loads(x) for x in Path(d, "candidates.jsonl").read_text().splitlines()]
+        self.assertGreaterEqual(len(cands), 1)
+        for rec in cands:
+            adj = verify_seeds.decode_graph6(rec["graph6"], expected_n=22)
+            self.assertEqual(sum(verify_seeds.count_mono_k5(adj)), 0)
+        with tempfile.TemporaryDirectory() as d:  # non-zero results at 43 must also be exact
+            self.run_bin("--n", 43, "--p", 7, "--seed", 3, "--steps", 300, "--forever", "--screen", 6,
+                         "--max-runs", 2, "--candidate-threshold", 100000, "--out", d)
+            cands = [json.loads(x) for x in Path(d, "candidates.jsonl").read_text().splitlines()]
+        self.assertEqual(len(cands), 2)
+        for rec in cands:
+            adj = verify_seeds.decode_graph6(rec["graph6"], expected_n=43)
+            self.assertTrue(is_invariant(adj, 43, 7))
+            self.assertEqual(sum(verify_seeds.count_mono_k5(adj)), rec["best_bad"])
+
+    def test_screen_estimate_is_exact_per_edge(self):
+        # The estimate for an orbit is p * (mono K5s through its first edge after the flip - before).
+        # Checked against brute force on the flipped and unflipped graphs' per-edge K5 counts.
+        out = self.run_bin("--n", 15, "--p", 7, "--seed", 2, "--selftest", 3, "--selftest-screen").stdout
+        recs = [json.loads(line) for line in out.splitlines()]
+        self.assertEqual(len(recs), 3)
+        for rec in recs:
+            adj = verify_seeds.decode_graph6(rec["graph6"], expected_n=15)
+            for o in rec["orbits"]:
+                u, v = o["edge"]
+                with self.subTest(edge=(u, v)):
+                    before = mono_k5_through(adj, u, v)
+                    flipped = list(adj)
+                    flipped[u] ^= 1 << v
+                    flipped[v] ^= 1 << u
+                    after = mono_k5_through(flipped, u, v)
+                    self.assertEqual(o["est"], 7 * (after - before))
 
     def test_output_is_valid_json_with_awkward_strings(self):
         # graph6 can contain a backslash (chr 92); notes can contain quotes. Every line must parse.
