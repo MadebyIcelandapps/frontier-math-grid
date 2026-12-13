@@ -67,6 +67,37 @@ class EncodingTest(unittest.TestCase):
                     self.assertEqual((adj[u] >> v) & 1, (adj[s[u]] >> s[v]) & 1)
 
 
+class AlertGuardTest(unittest.TestCase):
+    """Only a checked 0-conflict answer for n=43, k=5 may reach the real alert path (it rings Helgi)."""
+    GOOD = {"n": 43, "k": 5, "status": "SAT", "mono_count_check": 0}
+
+    def test_only_real_r55_find_alerts(self):
+        self.assertTrue(satsym.should_alert(dict(self.GOOD)))
+        for change in ({"n": 17, "k": 4}, {"n": 42}, {"k": 4}, {"status": "UNSAT"}, {"status": "UNKNOWN"},
+                       {"status": "SAT_BUT_CHECK_FAILED"}, {"mono_count_check": 1}, {"mono_count_check": None}):
+            self.assertFalse(satsym.should_alert({**self.GOOD, **change}), change)
+
+    def _run_alert(self, r):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            log = pathlib.Path(d) / "calls"
+            fake = pathlib.Path(d) / "notify.sh"
+            fake.write_text(f'#!/bin/sh\necho "$FMGRID_ALERT_CLASS $FMGRID_ALERT_BAD $FMGRID_RUN_NAME" >> {log}\n')
+            fake.chmod(0o755)
+            sent = satsym.send_alert(r, str(fake), run_name="t1", proof="p.jsonl")
+            return sent, (log.read_text() if log.exists() else "")
+
+    def test_send_alert_refuses_control_case(self):
+        sent, calls = self._run_alert({"n": 17, "k": 4, "status": "SAT", "mono_count_check": 0})
+        self.assertFalse(sent)
+        self.assertEqual(calls, "")
+
+    def test_send_alert_calls_notify_for_real_find(self):
+        sent, calls = self._run_alert(dict(self.GOOD))
+        self.assertTrue(sent)
+        self.assertEqual(calls, "ZERO 0 t1\n")
+
+
 @unittest.skipUnless(HAVE_PYSAT, f"python-sat not installed (looked in {PYLIB})")
 class SolveTest(unittest.TestCase):
     def check(self, n, f, k):
@@ -97,6 +128,21 @@ class SolveTest(unittest.TestCase):
         r = satsym.solve(17, 1, 4, time_limit=60, phases=sp.from_adj(r0["adj"]))
         self.assertEqual(r["status"], "SAT")
         self.assertEqual(mono_count(r["adj"], 17, 4), 0)
+
+    def test_cli_control_run_does_not_alert(self):
+        # the exact case that sent the false alarm on 2026-12-13 23:34: n=17, k=4 SAT through the command line
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            log = pathlib.Path(d) / "calls"
+            fake = pathlib.Path(d) / "notify.sh"
+            fake.write_text(f"#!/bin/sh\necho called >> {log}\n")
+            fake.chmod(0o755)
+            out = subprocess.run([sys.executable, str(ROOT / "pilot/satsym.py"), "--n", "17", "--fixed", "1", "--k", "4",
+                                  "--time-limit", "60", "--notify-cmd", str(fake)],
+                                 env=dict(os.environ, PYTHONPATH=PYLIB), capture_output=True, text=True, timeout=120)
+            self.assertIn('"status": "SAT"', out.stdout, out.stderr)
+            self.assertFalse(log.exists(), "a control run must never call the alert command")
 
     def test_from_adj_rejects_non_invariant(self):
         sp = satsym.Space(7, 1)

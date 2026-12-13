@@ -156,6 +156,27 @@ def direct_mono_count(adj, n, k):
     return c
 
 
+def should_alert(r):
+    """True only for a checked 0-conflict answer to the real question (n=43, k=5). Controls such as R(4,4) at
+    n=17 must never reach the alert path: it rings Helgi."""
+    return (r.get("n") == 43 and r.get("k") == 5 and r.get("status") == "SAT"
+            and r.get("mono_count_check") == 0)
+
+
+def send_alert(r, notify_cmd, run_name, proof):
+    """Runs notify_cmd (run/notify.sh) with the FMGRID_* env it reads, only when should_alert(r).
+    Returns True when it was sent."""
+    import os
+    import subprocess
+
+    if not notify_cmd or not should_alert(r):
+        return False
+    env = dict(os.environ, FMGRID_ALERT_CLASS="ZERO", FMGRID_ALERT_BAD="0", FMGRID_RUN_NAME=run_name,
+               FMGRID_ALERT_JSON=proof)
+    subprocess.run([notify_cmd], env=env, check=False)
+    return True
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--n", type=int, default=43)
@@ -166,6 +187,8 @@ def main():
     ap.add_argument("--phases-file", help="graph6 file; line --phases-line (sigma-invariant) sets the initial phases")
     ap.add_argument("--phases-line", type=int, default=0)
     ap.add_argument("--out", help="append the JSON line here too")
+    ap.add_argument("--notify-cmd", help="alert command (run/notify.sh); called only for a checked n=43, k=5 SAT")
+    ap.add_argument("--run-name", default="sat")
     a = ap.parse_args()
     import verify_seeds
 
@@ -185,6 +208,7 @@ def main():
     if a.out:
         with open(a.out, "a") as f:
             f.write(line + "\n")
+    send_alert(r, a.notify_cmd, a.run_name, a.out or line)
 
 
 if __name__ == "__main__":
