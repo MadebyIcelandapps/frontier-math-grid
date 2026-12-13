@@ -215,9 +215,12 @@ static std::string now_utc() {
     return buf;
 }
 
-struct RunOut { long long best = -1, best_at = 0, performed = 0, kicks = 0, restarts = 0; std::string g6; };
+struct RunOut { long long best = -1, best_at = 0, performed = 0, kicks = 0, restarts = 0; bool timed_out = false; std::string g6; };
 
-static RunOut run_seed(Sym& S, const Cfg& c, U64 seed) {
+using Clock = std::chrono::steady_clock;
+
+// deadline: stop inside the run once it passes (has_deadline false = no limit)
+static RunOut run_seed(Sym& S, const Cfg& c, U64 seed, bool has_deadline, Clock::time_point deadline) {
     Rng rng(seed * 0x2545F4914F6CDD1DULL + 0x1234567ULL);
     auto randomize = [&]() {
         std::vector<int> v(S.nv);
@@ -235,6 +238,7 @@ static RunOut run_seed(Sym& S, const Cfg& c, U64 seed) {
     U64 blue[64];
     long long since_improve = 0, kicks_no_gain = 0, run_best = cur;
     for (long long step = 1; step <= c.steps && !g_stop; ++step) {
+        if (has_deadline && (step & 63) == 0 && Clock::now() >= deadline) { out.timed_out = true; break; }
         out.performed = step;
         int pick = -1; long long pick_val = 0;
         if (rng.below(100) < c.noise_pct) {
@@ -377,26 +381,30 @@ int main(int argc, char** argv) {
             stats << "],\"stop_reason\":\"" << reason << "\"}\n";
             stats.flush();
         };
+        const bool has_deadline = c.max_seconds > 0;
+        const auto deadline = t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(c.max_seconds));
+        bool timed_out = false;
         while (!g_stop) {
-            RunOut r = run_seed(S, c, seed);
+            RunOut r = run_seed(S, c, seed, has_deadline, deadline);
+            timed_out = r.timed_out;
             ++runs; total_steps += r.performed;
             ++hist[r.best < 15 ? r.best : 15];
             if (best_overall < 0 || r.best < best_overall) { best_overall = r.best; best_seed = seed; }
             if (r.best <= c.candidate_threshold) {
                 cand << "{\"schema\":\"fmgrid-sym-v1\",\"n\":" << c.n << ",\"p\":" << c.p << ",\"seed\":\"" << seed
                      << "\",\"steps\":" << c.steps << ",\"performed\":" << r.performed << ",\"kicks\":" << r.kicks
-                     << ",\"restarts\":" << r.restarts << ",\"best_bad\":" << r.best << ",\"best_at\":" << r.best_at
+                     << ",\"restarts\":" << r.restarts << ",\"timed_out\":" << (r.timed_out ? "true" : "false") << ",\"best_bad\":" << r.best << ",\"best_at\":" << r.best_at
                      << ",\"graph6\":\"" << json_esc(r.g6) << "\",\"threads_note\":\"" << json_esc(c.note) << "\",\"ts_utc\":\"" << now_utc() << "\"}\n";
                 cand.flush();
                 ++cands;
             }
-            if (!c.forever) break;
+            if (timed_out || !c.forever) break;
             ++seed;
             if (c.max_runs && runs >= c.max_runs) break;
-            if (c.max_seconds > 0 && secs() >= c.max_seconds) break;
+            if (has_deadline && secs() >= c.max_seconds) { timed_out = true; break; }
             if (secs() - last_stats >= c.stats_interval) { write_stats("periodic"); last_stats = secs(); }
         }
-        write_stats(g_stop ? "sigterm" : "done");
+        write_stats(g_stop ? "sigterm" : timed_out ? "time" : "done");
         return 0;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "symsearch: error: %s\n", e.what());

@@ -59,7 +59,8 @@ class SymSearchTest(unittest.TestCase):
         cls._tmp.cleanup()
 
     def run_bin(self, *args, check=True):
-        return subprocess.run([str(self.bin), *map(str, args)], check=check, capture_output=True, text=True)
+        return subprocess.run([str(self.bin), *map(str, args)], check=check, capture_output=True, text=True,
+                              timeout=120)
 
     def selftest(self, n, p, k, seed=1):
         out = self.run_bin("--n", n, "--p", p, "--selftest", k, "--seed", seed).stdout
@@ -125,6 +126,23 @@ class SymSearchTest(unittest.TestCase):
             adj = verify_seeds.decode_graph6(rec["graph6"], expected_n=43)
             self.assertTrue(is_invariant(adj, 43, 7))
             self.assertEqual(sum(verify_seeds.count_mono_k5(adj)), rec["best_bad"])
+
+    def test_max_seconds_stops_inside_a_long_run(self):
+        # One run of 10^9 exact steps would take hours; --max-seconds 1 must still stop it quickly
+        # and still record the best graph found so far.
+        import time
+        with tempfile.TemporaryDirectory() as d:
+            t = time.monotonic()
+            self.run_bin("--n", 43, "--p", 7, "--steps", 10**9, "--max-seconds", 1,
+                         "--candidate-threshold", 100000, "--out", d)
+            elapsed = time.monotonic() - t
+            cands = [json.loads(x) for x in Path(d, "candidates.jsonl").read_text().splitlines()]
+            stats = [json.loads(x) for x in Path(d, "stats.jsonl").read_text().splitlines()]
+        self.assertLess(elapsed, 10)
+        self.assertEqual(len(cands), 1)
+        self.assertEqual(stats[-1]["stop_reason"], "time")
+        adj = verify_seeds.decode_graph6(cands[0]["graph6"], expected_n=43)
+        self.assertEqual(sum(verify_seeds.count_mono_k5(adj)), cands[0]["best_bad"])
 
     def test_screen_estimate_is_exact_per_edge(self):
         # The estimate for an orbit is p * (mono K5s through its first edge after the flip - before).
