@@ -112,7 +112,7 @@ On `SIGTERM`, each `search2` process exits its step loop within 256 steps, write
 ## 6. Read stats and results
 
 - `DIR/stats.jsonl`: one `fmgrid-stats-v2` JSON line per worker every ~60s and on exit (`runs_completed`, `total_steps`, `steps_per_sec`, `total_kicks`, `total_restarts`, `candidates_written`, `best_bad_overall`, `best_seed`, `stop_reason`).
-- `DIR/candidates.jsonl`: every `fmgrid-direct-v2` graph with `best_bad <= 2` emitted by workers.
+- `DIR/candidates.jsonl`: every `fmgrid-direct-v2` graph with `best_bad <= 2` emitted by workers (up to `--max-cands-per-seed` distinct `bad == 2` graphs per seed, default 4; `bad <= 1` graphs are never capped).
 - `DIR/verified.jsonl`: independent verification and classification for each candidate.
 - `DIR/ALERT` and `DIR/ALERT-<n>.json`: written only on `ZERO`, `ONE`, or `NEW_TWO`, with exact counts and 5-set proof.
 

@@ -149,6 +149,7 @@ struct Config {
     int reseed_pct = 25;
     int max_kicks_before_restart = 12;
     int candidate_threshold = 2;
+    int max_cands_per_seed = 4;
     double stats_interval_sec = 60.0;
     double max_seconds = 0.0;
     int64_t max_runs = 0;
@@ -674,7 +675,7 @@ struct Search2 {
 
         auto maybe_emit_current = [&](int64_t step_now, int now_bad) {
             if (now_bad > cfg.candidate_threshold) return;
-            if (now_bad >= 2 && emitted_ge2 >= 32) return;
+            if (now_bad >= 2 && cfg.max_cands_per_seed > 0 && emitted_ge2 >= cfg.max_cands_per_seed) return;
             if (has_last_low && graph[1] == last_low_g) return;
             last_low_g = graph[1];
             has_last_low = true;
@@ -959,6 +960,7 @@ void print_usage(std::ostream& os) {
        << "  --out DIR                 Output directory for stats.jsonl and candidates.jsonl\n"
        << "  --threads-note TEXT       Label recorded in stats and candidates\n"
        << "  --candidate-threshold T   Write candidates with best_bad <= T (default 2)\n"
+       << "  --max-cands-per-seed M    Max distinct bad>=2 graphs emitted per seed, 0=unlimited (default 4; bad<=1 never capped)\n"
        << "  --stats-interval SEC      Seconds between stats.jsonl lines (default 60)\n"
        << "  --max-seconds SEC         Stop --forever cleanly after SEC seconds (0=unlimited)\n"
        << "  --max-runs R              Stop --forever cleanly after R seed runs (0=unlimited)\n"
@@ -1016,6 +1018,9 @@ Config parse_args(int argc, char** argv) {
         } else if (a == "--candidate-threshold") {
             cfg.candidate_threshold = static_cast<int>(
                 parse_i64(need_val(i, "--candidate-threshold"), "--candidate-threshold"));
+        } else if (a == "--max-cands-per-seed") {
+            cfg.max_cands_per_seed = static_cast<int>(
+                parse_i64(need_val(i, "--max-cands-per-seed"), "--max-cands-per-seed"));
         } else if (a == "--stats-interval") {
             cfg.stats_interval_sec = parse_double(need_val(i, "--stats-interval"), "--stats-interval");
         } else if (a == "--max-seconds") {
@@ -1047,6 +1052,7 @@ Config parse_args(int argc, char** argv) {
     if (cfg.reseed_pct < 0 || cfg.reseed_pct > 100) throw std::runtime_error("--reseed-pct must be in 0..100");
     if (cfg.max_kicks_before_restart < 0) throw std::runtime_error("--max-kicks-before-restart must be >= 0");
     if (cfg.candidate_threshold < 0) throw std::runtime_error("--candidate-threshold must be >= 0");
+    if (cfg.max_cands_per_seed < 0) throw std::runtime_error("--max-cands-per-seed must be >= 0");
     if (!std::isfinite(cfg.stats_interval_sec) || cfg.stats_interval_sec <= 0.0) {
         throw std::runtime_error("--stats-interval must be finite and > 0");
     }
