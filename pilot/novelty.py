@@ -168,6 +168,16 @@ def _code_to_graph6(n, code):
     return "".join(chars)
 
 
+def _backjump_level(phi, ref_path, path):
+    """Return divergence depth k only if phi fixes path[:k] and maps ref_path[k] -> path[k]."""
+    for k, (a, b) in enumerate(zip(ref_path, path)):
+        if a != b:
+            if all(phi[ref_path[i]] == path[i] for i in range(k + 1)):
+                return k
+            return None
+    return None
+
+
 def canonical_labeling(adj):
     """Compute a canonical vertex ordering and adjacency certificate.
 
@@ -192,10 +202,7 @@ def canonical_labeling(adj):
         for u, v in zip(ref_order, order):
             phi[u] = v
         auts.append(phi)
-        for k, (a, b) in enumerate(zip(ref_path, path)):
-            if a != b:
-                return k
-        return None
+        return _backjump_level(phi, ref_path, path)
 
     def dfs(cells, path, cur_invs):
         nonlocal best_invs, best_code, best_order, best_path
