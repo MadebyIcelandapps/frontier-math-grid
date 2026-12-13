@@ -84,7 +84,11 @@ When `--notify-cmd` is triggered, the watcher passes alert fields via environmen
 
 Watcher robustness:
 
-- A bad candidate line (broken JSON, bad graph6, a brute-force mismatch) never stops the watcher: it goes to `DIR/errors.jsonl` and `DIR/ERROR`, and the first error (then every 1000th) calls `--notify-cmd` with `FMGRID_ALERT_CLASS=ERROR`, `FMGRID_ERROR_COUNT`, `FMGRID_ERROR_TEXT`.
+- A malformed candidate line (broken JSON, bad graph6, missing field) never stops the watcher: it goes to `DIR/errors.jsonl` (`kind: bad_record`) and `DIR/ERROR`, and the first one (then every 1000th) calls `--notify-cmd` with `FMGRID_ALERT_CLASS=ERROR`, `FMGRID_ERROR_KIND`, `FMGRID_ERROR_COUNT`, `FMGRID_ERROR_TEXT`.
+- A disagreement between the fast count and the full C(n,5) re-count (`kind: verifier_mismatch`) is a verifier bug: it is logged the same way and notifies on every occurrence.
+- Any other error (for example disk full while writing an alert) stops the watcher without moving past the line, so a restart retries it.
+- If `candidates.jsonl` is replaced, truncated or rewritten, the watcher notices (inode, size and a byte fingerprint before the offset) and starts again from the top. Lines split only on `\n`.
+- Independent review of the verifier and watcher (2026-12-13): `docs/review-2026-12-13-watch-novelty.md`.
 - `DIR/watch-state.json` keeps the read offset, so a restarted watcher never re-verifies or re-alerts old lines.
 - `DIR/watch-heartbeat.json` is rewritten on every poll (pid, time, lines processed, counts by class, errors, alerts). A heartbeat older than a few poll intervals means the watcher is dead.
 - `--compact-known` keeps `KNOWN_TWO` rows out of `verified.jsonl` (they are still counted in the heartbeat). Workers find the known 2-conflict graphs several times a second, so long runs should use it.

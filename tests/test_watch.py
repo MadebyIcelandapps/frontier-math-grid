@@ -8,6 +8,7 @@ import random
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 PILOT_DIR = ROOT / "pilot"
@@ -282,6 +283,181 @@ class WatchTest(unittest.TestCase):
             hb = json.loads((out_dir / "watch-heartbeat.json").read_text(encoding="utf-8"))
             self.assertEqual(hb["by_class"], {"KNOWN_TWO": 3})
 
+    def test_file_replacement_with_larger_size_does_not_skip_lines(self):
+        zero, _, _, other = make_synthetic_graphs()
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cand_path = out_dir / "candidates.jsonl"
+            self._write_lines(cand_path, [
+                json.dumps({"seed": "1", "best_bad": 12, "graph6": verify_seeds.encode_graph6(other)}),
+            ])
+            watcher = watch.Watcher(out_dir=out_dir, controls={}, expected_n=10)
+            self.assertEqual(watcher.poll_once(), 1)
+            self.assertEqual(list(out_dir.glob("ALERT-*.json")), [])
+
+            new_path = out_dir / "candidates.new.jsonl"
+            self._write_lines(new_path, [
+                json.dumps({"seed": "2", "best_bad": 0, "graph6": verify_seeds.encode_graph6(zero)}),
+                json.dumps({"seed": "3", "best_bad": 12, "graph6": verify_seeds.encode_graph6(other)}),
+            ])
+            self.assertNotEqual(new_path.stat().st_ino, cand_path.stat().st_ino)
+            self.assertGreater(new_path.stat().st_size, cand_path.stat().st_size)
+            os.replace(new_path, cand_path)
+
+            self.assertEqual(watcher.poll_once(), 2)
+            p1 = json.loads((out_dir / "ALERT-1.json").read_text(encoding="utf-8"))
+            self.assertEqual(p1["classification"], "ZERO")
+            self.assertEqual(p1["source"]["seed"], "2")
+
+    def test_truncation_to_empty_persists_reset_across_restart(self):
+        zero, _, _, other = make_synthetic_graphs()
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cand_path = out_dir / "candidates.jsonl"
+            self._write_lines(cand_path, [
+                json.dumps({"seed": "1", "best_bad": 12, "graph6": verify_seeds.encode_graph6(other)}),
+            ])
+            w1 = watch.Watcher(out_dir=out_dir, controls={}, expected_n=10)
+            self.assertEqual(w1.poll_once(), 1)
+
+            with cand_path.open("wb"):
+                pass
+            self.assertEqual(w1.poll_once(), 0)
+
+            self._write_lines(cand_path, [
+                json.dumps({"seed": "2", "best_bad": 0, "graph6": verify_seeds.encode_graph6(zero)}),
+                json.dumps({"seed": "3", "best_bad": 12, "graph6": verify_seeds.encode_graph6(other)}),
+            ])
+            w2 = watch.Watcher(out_dir=out_dir, controls={}, expected_n=10)
+            self.assertEqual(w2.poll_once(), 2)
+            p1 = json.loads((out_dir / "ALERT-1.json").read_text(encoding="utf-8"))
+            self.assertEqual(p1["classification"], "ZERO")
+            self.assertEqual(p1["source"]["seed"], "2")
+
+    def test_inplace_truncation_and_larger_rewrite_same_inode_detected(self):
+        zero, _, _, other = make_synthetic_graphs()
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cand_path = out_dir / "candidates.jsonl"
+            self._write_lines(cand_path, [
+                json.dumps({"seed": "1", "best_bad": 12, "graph6": verify_seeds.encode_graph6(other)}),
+            ])
+            old_ino = cand_path.stat().st_ino
+            old_size = cand_path.stat().st_size
+            watcher = watch.Watcher(out_dir=out_dir, controls={}, expected_n=10)
+            self.assertEqual(watcher.poll_once(), 1)
+
+            with cand_path.open("w", encoding="utf-8") as f:
+                f.write(json.dumps({"seed": "2", "best_bad": 0, "graph6": verify_seeds.encode_graph6(zero)}) + "\n")
+                f.write(json.dumps({"seed": "3", "best_bad": 12, "graph6": verify_seeds.encode_graph6(other)}) + "\n")
+            self.assertEqual(cand_path.stat().st_ino, old_ino)
+            self.assertGreater(cand_path.stat().st_size, old_size)
+
+            self.assertEqual(watcher.poll_once(), 2)
+            p1 = json.loads((out_dir / "ALERT-1.json").read_text(encoding="utf-8"))
+            self.assertEqual(p1["classification"], "ZERO")
+            self.assertEqual(p1["source"]["seed"], "2")
+
+    def test_mid_batch_rotation_does_not_skip_new_file(self):
+        zero, _, _, other = make_synthetic_graphs()
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cand_path = out_dir / "candidates.jsonl"
+            self._write_lines(cand_path, [
+                json.dumps({"seed": "1", "best_bad": 12, "graph6": verify_seeds.encode_graph6(other)}),
+                json.dumps({"seed": "2", "best_bad": 12, "graph6": verify_seeds.encode_graph6(other)}),
+            ])
+            w1 = watch.Watcher(out_dir=out_dir, controls={}, expected_n=10)
+            orig_process = w1.process_line
+            rotated = False
+
+            def process_and_rotate(raw_line):
+                nonlocal rotated
+                out = orig_process(raw_line)
+                if not rotated:
+                    rotated = True
+                    new_path = out_dir / "candidates.new.jsonl"
+                    self._write_lines(new_path, [
+                        json.dumps({"seed": "3", "best_bad": 0, "graph6": verify_seeds.encode_graph6(zero)}),
+                        json.dumps({"seed": "4", "best_bad": 12, "graph6": verify_seeds.encode_graph6(other)}),
+                        json.dumps({"seed": "5", "best_bad": 12, "graph6": verify_seeds.encode_graph6(other)}),
+                    ])
+                    os.replace(new_path, cand_path)
+                return out
+
+            w1.process_line = process_and_rotate
+            self.assertEqual(w1.poll_once(), 2)
+
+            w2 = watch.Watcher(out_dir=out_dir, controls={}, expected_n=10)
+            self.assertEqual(w2.poll_once(), 3)
+            p1 = json.loads((out_dir / "ALERT-1.json").read_text(encoding="utf-8"))
+            self.assertEqual(p1["classification"], "ZERO")
+            self.assertEqual(p1["source"]["seed"], "3")
+
+    def test_bare_cr_inside_json_record_not_split(self):
+        zero, _, _, _ = make_synthetic_graphs()
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cand_path = out_dir / "candidates.jsonl"
+            g6 = verify_seeds.encode_graph6(zero).encode("ascii")
+            cand_path.write_bytes(b'{"seed":"7",\r"best_bad":0,"graph6":"' + g6 + b'"}\n')
+
+            watcher = watch.Watcher(out_dir=out_dir, controls={}, expected_n=10)
+            self.assertEqual(watcher.poll_once(), 1)
+            self.assertFalse((out_dir / "errors.jsonl").exists())
+            p1 = json.loads((out_dir / "ALERT-1.json").read_text(encoding="utf-8"))
+            self.assertEqual(p1["classification"], "ZERO")
+            self.assertEqual(p1["source"]["seed"], "7")
+
+    def test_verifier_mismatch_is_logged_and_notified_every_time_without_crash_loop(self):
+        # A brute-force vs fast-count disagreement is a verifier bug: it must never be
+        # filed silently, never crash-loop the watcher, and must notify on EVERY occurrence.
+        _, _, two, _ = make_synthetic_graphs()
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            marker = out_dir / "notified.log"
+            cand_path = out_dir / "candidates.jsonl"
+            self._write_lines(cand_path, ["{bad"] + [
+                json.dumps({"seed": s, "best_bad": 2, "graph6": verify_seeds.encode_graph6(two)})
+                for s in ("9", "10")
+            ])
+            watcher = watch.Watcher(
+                out_dir=out_dir, controls={}, expected_n=10,
+                notify_cmd=f'printf "%s:%s\\n" "$FMGRID_ALERT_CLASS" "$FMGRID_ERROR_KIND" >> "{marker}"',
+            )
+            with mock.patch.object(watch.novelty, "brute_force_count_mono_k5", return_value=(99, 99)):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(watcher.poll_once(), 3)
+            errors = [json.loads(l) for l in (out_dir / "errors.jsonl").read_text(encoding="utf-8").splitlines()]
+            self.assertEqual([e["kind"] for e in errors], ["bad_record", "verifier_mismatch", "verifier_mismatch"])
+            self.assertIn("brute-force mismatch", errors[1]["error"])
+            # First bad record notifies once; each mismatch notifies again even though errors > 1.
+            self.assertEqual(
+                marker.read_text(encoding="utf-8").splitlines(),
+                ["ERROR:bad_record", "ERROR:verifier_mismatch", "ERROR:verifier_mismatch"],
+            )
+            self.assertEqual(list(out_dir.glob("ALERT-*.json")), [])
+
+    def test_oserror_during_alert_propagates_and_does_not_advance_offset(self):
+        # A transient I/O failure (disk full) must not lose the line: crash, and retry it on restart.
+        _, _, two, _ = make_synthetic_graphs()
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cand_path = out_dir / "candidates.jsonl"
+            self._write_lines(cand_path, [
+                json.dumps({"seed": "9", "best_bad": 2, "graph6": verify_seeds.encode_graph6(two)}),
+            ])
+            watcher = watch.Watcher(out_dir=out_dir, controls={}, expected_n=10)
+            with mock.patch.object(watch.os, "replace", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    watcher.poll_once()
+            self.assertEqual(watcher.offset, 0)
+            self.assertFalse((out_dir / "errors.jsonl").exists())
+            w2 = watch.Watcher(out_dir=out_dir, controls={}, expected_n=10)
+            self.assertEqual(w2.poll_once(), 1)
+            p1 = json.loads((out_dir / "ALERT-1.json").read_text(encoding="utf-8"))
+            self.assertEqual(p1["classification"], "NEW_TWO")
+            self.assertEqual(p1["source"]["seed"], "9")
 
 if __name__ == "__main__":
     unittest.main()
