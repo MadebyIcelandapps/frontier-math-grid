@@ -1,20 +1,33 @@
 // Lower-symmetry R(5,5) search: 2-colourings of K_n that are invariant under a permutation sigma of
-// order p with exactly one fixed point (n = 1 + p*m, p odd prime, e.g. 43 = 1 + 7*6 = 1 + 3*14).
+// prime order p with f fixed points (n = f + p*m; default f = 1, e.g. 43 = 1 + 7*6 = 1 + 3*14 = 1 + 2*21).
 //
-// Vertex 0 is the fixed point. Vertex 1 + b*p + t is position t of block b; sigma maps t -> t+1 mod p.
+// Vertices 0..f-1 are fixed. Vertex f + b*p + t is position t of block b; sigma maps t -> t+1 mod p.
 // Every edge orbit under <sigma> is one binary variable:
-//   (0, block b)                          m variables
-//   inside block b, distance d=1..(p-1)/2  m*(p-1)/2 variables
+//   (fixed a, block b)                     f*m variables (p edges each)
+//   inside block b, distance d=1..p/2      m*floor(p/2) variables (p edges; p/2 edges when 2d = p)
 //   blocks b<c, shift s=0..p-1             C(m,2)*p variables     (edge (b,t)-(c,t+s))
-// For n=43: p=7 gives 129 variables, p=3 gives 301 (instead of 903 free edges).
+//   between two fixed points               C(f,2) variables (1 edge each)
+// For n=43, f=1: p=7 gives 129 variables, p=3 gives 301, p=2 (involution) gives 462 (instead of 903).
 //
 // The monochromatic K5 count is exact: every vertex in an orbit lies in the same number of mono K5s,
-// so total = (c(0) + p * sum_b c(first vertex of block b)) / 5, with c(v) = K4s in v's red
-// neighbourhood (red graph) + K4s in its blue neighbourhood (blue graph).
+// so total = (sum over fixed a of c(a) + p * sum_b c(first vertex of block b)) / 5, with c(v) = K4s in
+// v's red neighbourhood (red graph) + K4s in its blue neighbourhood (blue graph).
 //
 // Search: tabu over orbit flips (full neighbourhood), random noise moves, kicks on plateaus,
 // random restarts; runs seeds S, S+1, ... with --forever. Candidates (best graph of a run with
 // best_bad <= --candidate-threshold) go to OUT/candidates.jsonl in a form pilot/watch.py verifies.
+//
+// --extend-file FILE: exact mode. Each line is a graph6 colouring that is already invariant under sigma.
+// The (fixed point, block) orbits are its free part: every one of the 2^(f*m) choices for them is
+// counted (Gray code order), the rest of the colouring stays as given. Choices with <= --candidate-
+// threshold conflicts go to candidates.jsonl (up to 1000 per input; --extend-all writes every choice).
+// pilot/involution_starts.py makes such inputs from the 42-vertex seeds (p = 2, f = 1: 2^21 choices).
+//
+// --start-file FILE: tabu runs start from line (seed mod lines) of FILE (sigma-invariant graph6, e.g.
+// from pilot/involution_starts.py) with the (fixed point, block) orbits randomised, instead of from a
+// random colouring; restarts go back to the same line. All orbits may change during the run.
+// --start-kick K flips K random other orbits first; --start-exact then sets the free orbits to their
+// exact best choice (2^(f*m) counts, about 1 s at n=43, p=2, f=1) instead of random values.
 //
 // Build: c++ -O3 -std=c++17 -Wall -Wextra -pedantic pilot/symsearch.cpp -o /tmp/fmgrid-symsearch
 // Self-test: /tmp/fmgrid-symsearch --n 13 --p 3 --selftest 20   (prints graph6 + fast count per line)
@@ -53,12 +66,14 @@ struct Rng {  // splitmix64
 };
 
 struct Cfg {
-    int n = 43, p = 7;
+    int n = 43, p = 7, f = 1;
     U64 seed = 1;
     long long steps = 200000;
     int tabu_min = 5, tabu_max = 15, noise_pct = 2, plateau = 300, kick_min = 2, kick_max = 6;
     int max_kicks_before_restart = 10, candidate_threshold = 2, screen = 0;
-    bool selftest_screen = false;
+    bool selftest_screen = false, extend_all = false, start_exact = false;
+    int start_kick = 0;
+    std::string extend_file, start_file;
     bool forever = false;
     double max_seconds = 0, stats_interval = 60;
     long long max_runs = 0;
@@ -67,31 +82,40 @@ struct Cfg {
 };
 
 struct Sym {
-    int n, p, m, nv;
+    int n, p, f, m, nv;
     std::vector<int> orbit_of;                 // n*n -> variable index (-1 on diagonal)
     std::vector<std::vector<std::pair<int, int>>> edges;  // variable -> its edges
-    std::vector<int> reps;                     // representative vertices: 0, then first of each block
+    std::vector<int> reps;                     // representative vertices: the f fixed points, then first of each block
     std::vector<U64> red;                      // adjacency rows of the red graph
     std::vector<int> var;                      // current colour of each variable (1 = red)
 
-    Sym(int n_, int p_) : n(n_), p(p_) {
-        if (p < 3 || p % 2 == 0) throw std::runtime_error("--p must be odd and >= 3");
-        if (n > 63 || (n - 1) % p != 0) throw std::runtime_error("--n must be 1 + p*m and <= 63");
-        m = (n - 1) / p;
+    static bool is_prime(int k) {
+        if (k < 2) return false;
+        for (int d = 2; d * d <= k; ++d) if (k % d == 0) return false;
+        return true;
+    }
+
+    Sym(int n_, int p_, int f_) : n(n_), p(p_), f(f_) {
+        if (!is_prime(p)) throw std::runtime_error("--p must be a prime (2, 3, 5, 7, ...)");
+        if (f < 0 || f > n || n > 63 || (n - f) % p != 0 || n - f < p)
+            throw std::runtime_error("--n must be f + p*m with m >= 1 and n <= 63 (default --fixed 1: 1 + p*m)");
+        m = (n - f) / p;
         orbit_of.assign(n * n, -1);
-        auto vx = [&](int b, int t) { return 1 + b * p + ((t % p) + p) % p; };
+        auto vx = [&](int b, int t) { return f + b * p + ((t % p) + p) % p; };
         auto add = [&](int u, int v, int id) {
+            if (orbit_of[u * n + v] == id) return;  // edge already in this orbit (2d = p: orbit of size p/2)
             if (orbit_of[u * n + v] != -1) throw std::runtime_error("orbit overlap (bug)");
             orbit_of[u * n + v] = orbit_of[v * n + u] = id;
             edges[id].push_back({u, v});
         };
         int id = 0;
-        for (int b = 0; b < m; ++b, ++id) {
-            edges.emplace_back();
-            for (int t = 0; t < p; ++t) add(0, vx(b, t), id);
-        }
+        for (int a = 0; a < f; ++a)
+            for (int b = 0; b < m; ++b, ++id) {
+                edges.emplace_back();
+                for (int t = 0; t < p; ++t) add(a, vx(b, t), id);
+            }
         for (int b = 0; b < m; ++b)
-            for (int d = 1; d <= (p - 1) / 2; ++d, ++id) {
+            for (int d = 1; d <= p / 2; ++d, ++id) {
                 edges.emplace_back();
                 for (int t = 0; t < p; ++t) add(vx(b, t), vx(b, t + d), id);
             }
@@ -101,11 +125,16 @@ struct Sym {
                     edges.emplace_back();
                     for (int t = 0; t < p; ++t) add(vx(b, t), vx(c, t + s), id);
                 }
+        for (int a = 0; a < f; ++a)
+            for (int a2 = a + 1; a2 < f; ++a2, ++id) {
+                edges.emplace_back();
+                add(a, a2, id);
+            }
         nv = id;
         for (int u = 0; u < n; ++u)
             for (int v = 0; v < n; ++v)
                 if (u != v && orbit_of[u * n + v] < 0) throw std::runtime_error("edge without orbit (bug)");
-        reps.push_back(0);
+        for (int a = 0; a < f; ++a) reps.push_back(a);
         for (int b = 0; b < m; ++b) reps.push_back(vx(b, 0));
         red.assign(n, 0);
         var.assign(nv, 0);
@@ -153,8 +182,8 @@ struct Sym {
         return total;
     }
 
-    // Cheap estimate of count-after-flip minus count-now for orbit i: p times the change in mono K5s
-    // through its first edge alone. Exact when no mono K5 holds two edges of the orbit; only used to
+    // Cheap estimate of count-after-flip minus count-now for orbit i: orbit size times the change in
+    // mono K5s through its first edge alone. Exact when no mono K5 holds two edges of the orbit; only used to
     // rank moves, never reported.
     long long estimate(int i, U64* blue) const {
         U64 full = (n == 64) ? ~U64(0) : ((U64(1) << n) - 1);
@@ -166,8 +195,8 @@ struct Sym {
         U64 bu = U64(1) << u, bv = U64(1) << v;
         U64 rc = red[u] & red[v] & ~bu & ~bv, bc = blue[u] & blue[v] & ~bu & ~bv;
         long long through_red = k3_in(red.data(), rc), through_blue = k3_in(blue, bc);
-        return var[i] ? static_cast<long long>(p) * (through_blue - through_red)
-                      : static_cast<long long>(p) * (through_red - through_blue);
+        long long size = static_cast<long long>(edges[i].size());
+        return var[i] ? size * (through_blue - through_red) : size * (through_red - through_blue);
     }
 
     long long count() const {
@@ -178,10 +207,34 @@ struct Sym {
         for (size_t r = 0; r < reps.size(); ++r) {
             int v = reps[r];
             long long cv = k4_in(red.data(), red[v]) + k4_in(blue, blue[v]);
-            s += (r == 0) ? cv : cv * p;
+            s += (static_cast<int>(r) < f) ? cv : cv * p;
         }
         if (s % 5 != 0) throw std::runtime_error("count not divisible by 5 (bug)");
         return s / 5;
+    }
+
+    // Load a graph6 colouring of K_n; false if it is not invariant under sigma.
+    bool load_graph6(const std::string& g6) {
+        if (g6.empty() || g6[0] - 63 != n) throw std::runtime_error("graph6 has the wrong number of vertices");
+        size_t need = 1 + (static_cast<size_t>(n) * (n - 1) / 2 + 5) / 6;
+        if (g6.size() != need) throw std::runtime_error("graph6 has the wrong length");
+        std::vector<U64> adj(n, 0);
+        int k = 0;
+        for (int j = 1; j < n; ++j)
+            for (int i = 0; i < j; ++i, ++k) {
+                int ch = g6[1 + k / 6] - 63;
+                if (ch < 0 || ch > 63) throw std::runtime_error("bad graph6 character");
+                if ((ch >> (5 - k % 6)) & 1) { adj[i] |= U64(1) << j; adj[j] |= U64(1) << i; }
+            }
+        std::vector<int> vals(nv);
+        for (int i = 0; i < nv; ++i) {
+            int col = static_cast<int>((adj[edges[i][0].first] >> edges[i][0].second) & 1);
+            for (auto& e : edges[i])
+                if (static_cast<int>((adj[e.first] >> e.second) & 1) != col) return false;
+            vals[i] = col;
+        }
+        set_all(vals);
+        return true;
     }
 
     std::string graph6() const {
@@ -215,21 +268,60 @@ static std::string now_utc() {
     return buf;
 }
 
-struct RunOut { long long best = -1, best_at = 0, performed = 0, kicks = 0, restarts = 0; bool timed_out = false; std::string g6; };
+// Mono K5s through vertex 0 (with blue scratch rows); used for the f == 1 fast path.
+static long long through0(const Sym& S, U64* blue) {
+    const U64 full = (S.n == 64) ? ~U64(0) : ((U64(1) << S.n) - 1);
+    for (int v = 0; v < S.n; ++v) blue[v] = full & ~S.red[v] & ~(U64(1) << v);
+    return Sym::k4_in(S.red.data(), S.red[0]) + Sym::k4_in(blue, blue[0]);
+}
+
+// Set the (fixed point, block) orbits 0..f*m-1 to the choice with the fewest conflicts; returns it.
+static long long best_free(Sym& S) {
+    const int K = S.f * S.m;
+    if (K > 26) throw std::runtime_error("--start-exact: too many free orbits (f*m > 26)");
+    U64 blue[64];
+    const long long rest = S.f == 1 ? S.count() - through0(S, blue) : 0;
+    const std::vector<int> init(S.var.begin(), S.var.begin() + K);
+    long long best = -1;
+    U64 best_code = 0;
+    for (U64 g = 0; g < (U64(1) << K); ++g) {
+        if (g) S.flip(__builtin_ctzll(g));
+        long long v = S.f == 1 ? rest + through0(S, blue) : S.count();
+        if (best < 0 || v < best) { best = v; best_code = g ^ (g >> 1); }
+    }
+    std::vector<int> vals = S.var;
+    for (int i = 0; i < K; ++i) vals[i] = init[i] ^ static_cast<int>((best_code >> i) & 1);
+    S.set_all(vals);
+    return best;
+}
+
+struct RunOut { long long start_index = -1, best = -1, best_at = 0, performed = 0, kicks = 0, restarts = 0; bool timed_out = false; std::string g6; };
 
 using Clock = std::chrono::steady_clock;
 
 // deadline: stop inside the run once it passes (has_deadline false = no limit)
-static RunOut run_seed(Sym& S, const Cfg& c, U64 seed, bool has_deadline, Clock::time_point deadline) {
+static RunOut run_seed(Sym& S, const Cfg& c, U64 seed, bool has_deadline, Clock::time_point deadline,
+                       const std::vector<std::string>& starts) {
     Rng rng(seed * 0x2545F4914F6CDD1DULL + 0x1234567ULL);
+    RunOut out;
+    if (!starts.empty()) out.start_index = static_cast<long long>(seed % starts.size());
     auto randomize = [&]() {
-        std::vector<int> v(S.nv);
-        for (auto& x : v) x = static_cast<int>(rng.next() & 1);
+        if (starts.empty()) {
+            std::vector<int> v(S.nv);
+            for (auto& x : v) x = static_cast<int>(rng.next() & 1);
+            S.set_all(v);
+            return;
+        }
+        S.load_graph6(starts[static_cast<size_t>(out.start_index)]);  // checked invariant at startup
+        const int K = S.f * S.m;
+        for (int j = 0; j < c.start_kick && S.nv > K; ++j) S.flip(K + rng.below(S.nv - K));
+        if (c.start_exact) { best_free(S); return; }
+        std::vector<int> v = S.var;
+        for (int i = 0; i < K; ++i) v[i] = static_cast<int>(rng.next() & 1);
         S.set_all(v);
     };
     randomize();
     long long cur = S.count();
-    RunOut out;
     out.best = cur; out.g6 = S.graph6();
     std::vector<long long> tabu_until(S.nv, 0);
     struct Ranked { long long est, tie; int i; bool operator<(const Ranked& o) const { return est != o.est ? est < o.est : tie < o.tie; } };
@@ -295,6 +387,62 @@ static RunOut run_seed(Sym& S, const Cfg& c, U64 seed, bool has_deadline, Clock:
     return out;
 }
 
+// Exact pass over every choice of the (fixed point, block) orbits; see the header comment.
+static int run_extend(Sym& S, const Cfg& c) {
+    const int K = S.f * S.m;  // those orbits are variables 0..K-1
+    if (K > 30) throw std::runtime_error("--extend-file: too many free orbits (f*m > 30)");
+    std::ifstream in(c.extend_file);
+    if (!in) throw std::runtime_error("cannot read " + c.extend_file);
+    std::ofstream cand(c.out + "/candidates.jsonl", std::ios::app);
+    std::ofstream stats(c.out + "/stats.jsonl", std::ios::app);
+    if (!cand || !stats) throw std::runtime_error("cannot open output files in " + c.out);
+    std::signal(SIGTERM, on_signal);
+    std::signal(SIGINT, on_signal);
+    const U64 full = (S.n == 64) ? ~U64(0) : ((U64(1) << S.n) - 1);
+    U64 blue[64];
+    auto c0 = [&]() {  // mono K5s through vertex 0 (f == 1 fast path)
+        for (int v = 0; v < S.n; ++v) blue[v] = full & ~S.red[v] & ~(U64(1) << v);
+        return Sym::k4_in(S.red.data(), S.red[0]) + Sym::k4_in(blue, blue[0]);
+    };
+    auto total = [&](long long rest) { return S.f == 1 ? rest + c0() : S.count(); };
+    std::string line;
+    long long inputs = 0, choices = 0, cands = 0, best_overall = -1;
+    while (!g_stop && std::getline(in, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line.empty()) continue;
+        if (!S.load_graph6(line))
+            throw std::runtime_error("input " + std::to_string(inputs) + " is not invariant under sigma");
+        long long rest = S.count() - (S.f == 1 ? c0() : 0);
+        long long best = -1, at_best = 0, written = 0;
+        const U64 lim = U64(1) << K;
+        for (U64 g = 0; g < lim && !g_stop; ++g) {
+            if (g) S.flip(__builtin_ctzll(g));
+            long long v = total(rest);
+            ++choices;
+            if (best < 0 || v < best) { best = v; at_best = 1; } else if (v == best) ++at_best;
+            if (c.extend_all || (v <= c.candidate_threshold && written < 1000)) {
+                cand << "{\"schema\":\"fmgrid-sym-v1\",\"mode\":\"extend\",\"n\":" << c.n << ",\"p\":" << c.p
+                     << ",\"fixed\":" << c.f << ",\"input_index\":" << inputs << ",\"best_bad\":" << v
+                     << ",\"graph6\":\"" << json_esc(S.graph6()) << "\",\"threads_note\":\"" << json_esc(c.note)
+                     << "\",\"ts_utc\":\"" << now_utc() << "\"}\n";
+                ++written; ++cands;
+            }
+        }
+        cand.flush();
+        if (best_overall < 0 || best < best_overall) best_overall = best;
+        stats << "{\"schema\":\"fmgrid-sym-extend-v1\",\"input_index\":" << inputs << ",\"min_bad\":" << best
+              << ",\"choices_at_min\":" << at_best << ",\"ts_utc\":\"" << now_utc() << "\"}\n";
+        stats.flush();
+        ++inputs;
+    }
+    stats << "{\"schema\":\"fmgrid-sym-stats-v1\",\"mode\":\"extend\",\"n\":" << c.n << ",\"p\":" << c.p
+          << ",\"fixed\":" << c.f << ",\"threads_note\":\"" << json_esc(c.note) << "\",\"extend_inputs\":" << inputs
+          << ",\"extend_choices\":" << choices << ",\"candidates_written\":" << cands
+          << ",\"best_bad_overall\":" << best_overall << ",\"stop_reason\":\"" << (g_stop ? "sigterm" : "done")
+          << "\",\"ts_utc\":\"" << now_utc() << "\"}\n";
+    return 0;
+}
+
 static long long parse_ll(const char* s, const char* name) {
     char* e = nullptr; errno = 0;
     long long v = std::strtoll(s, &e, 10);
@@ -310,6 +458,7 @@ int main(int argc, char** argv) {
             auto val = [&](const char* nm) { if (i + 1 >= argc) throw std::runtime_error(std::string("missing value for ") + nm); return argv[++i]; };
             if (a == "--n") c.n = static_cast<int>(parse_ll(val("--n"), "--n"));
             else if (a == "--p") c.p = static_cast<int>(parse_ll(val("--p"), "--p"));
+            else if (a == "--fixed") c.f = static_cast<int>(parse_ll(val("--fixed"), "--fixed"));
             else if (a == "--seed") c.seed = static_cast<U64>(parse_ll(val("--seed"), "--seed"));
             else if (a == "--steps") c.steps = parse_ll(val("--steps"), "--steps");
             else if (a == "--tabu-min") c.tabu_min = static_cast<int>(parse_ll(val("--tabu-min"), "--tabu-min"));
@@ -322,6 +471,11 @@ int main(int argc, char** argv) {
             else if (a == "--candidate-threshold") c.candidate_threshold = static_cast<int>(parse_ll(val("--candidate-threshold"), "--candidate-threshold"));
             else if (a == "--screen") c.screen = static_cast<int>(parse_ll(val("--screen"), "--screen"));
             else if (a == "--selftest-screen") c.selftest_screen = true;
+            else if (a == "--extend-file") c.extend_file = val("--extend-file");
+            else if (a == "--extend-all") c.extend_all = true;
+            else if (a == "--start-file") c.start_file = val("--start-file");
+            else if (a == "--start-exact") c.start_exact = true;
+            else if (a == "--start-kick") c.start_kick = static_cast<int>(parse_ll(val("--start-kick"), "--start-kick"));
             else if (a == "--forever") c.forever = true;
             else if (a == "--max-seconds") c.max_seconds = std::atof(val("--max-seconds"));
             else if (a == "--max-runs") c.max_runs = parse_ll(val("--max-runs"), "--max-runs");
@@ -336,7 +490,7 @@ int main(int argc, char** argv) {
         if (c.noise_pct < 0 || c.noise_pct > 100) throw std::runtime_error("--noise-pct must be 0..100");
         if (c.screen < 0) throw std::runtime_error("--screen must be >= 0 (0 = count every move exactly)");
         if (c.plateau < 1 || c.steps < 1) throw std::runtime_error("--plateau and --steps must be >= 1");
-        Sym S(c.n, c.p);
+        Sym S(c.n, c.p, c.f);
 
         if (c.selftest > 0) {  // random symmetric colourings: graph6 and fast count, one JSON per line
             Rng rng(c.seed);
@@ -359,6 +513,20 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (c.out.empty()) throw std::runtime_error("--out DIR is required");
+        if (!c.extend_file.empty()) return run_extend(S, c);
+        std::vector<std::string> starts;
+        if (!c.start_file.empty()) {
+            std::ifstream sf(c.start_file);
+            if (!sf) throw std::runtime_error("cannot read " + c.start_file);
+            for (std::string line; std::getline(sf, line);) {
+                while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+                if (line.empty()) continue;
+                if (!S.load_graph6(line))
+                    throw std::runtime_error("start " + std::to_string(starts.size()) + " is not invariant under sigma");
+                starts.push_back(line);
+            }
+            if (starts.empty()) throw std::runtime_error("--start-file has no graphs");
+        }
         std::signal(SIGTERM, on_signal);
         std::signal(SIGINT, on_signal);
         std::ofstream cand(c.out + "/candidates.jsonl", std::ios::app);
@@ -372,7 +540,7 @@ int main(int argc, char** argv) {
         U64 best_seed = c.seed, seed = c.seed;
         std::vector<long long> hist(16, 0);  // run bests: 0..14, 15 = 15 or more
         auto write_stats = [&](const char* reason) {
-            stats << "{\"schema\":\"fmgrid-sym-stats-v1\",\"ts_utc\":\"" << now_utc() << "\",\"n\":" << c.n << ",\"p\":" << c.p
+            stats << "{\"schema\":\"fmgrid-sym-stats-v1\",\"ts_utc\":\"" << now_utc() << "\",\"n\":" << c.n << ",\"p\":" << c.p << ",\"fixed\":" << c.f
                   << ",\"vars\":" << S.nv << ",\"elapsed_sec\":" << secs() << ",\"threads_note\":\"" << json_esc(c.note)
                   << "\",\"start_seed\":\"" << c.seed << "\",\"current_seed\":\"" << seed << "\",\"runs_completed\":" << runs
                   << ",\"total_steps\":" << total_steps << ",\"candidates_written\":" << cands
@@ -385,13 +553,13 @@ int main(int argc, char** argv) {
         const auto deadline = t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(c.max_seconds));
         bool timed_out = false;
         while (!g_stop) {
-            RunOut r = run_seed(S, c, seed, has_deadline, deadline);
+            RunOut r = run_seed(S, c, seed, has_deadline, deadline, starts);
             timed_out = r.timed_out;
             ++runs; total_steps += r.performed;
             ++hist[r.best < 15 ? r.best : 15];
             if (best_overall < 0 || r.best < best_overall) { best_overall = r.best; best_seed = seed; }
             if (r.best <= c.candidate_threshold) {
-                cand << "{\"schema\":\"fmgrid-sym-v1\",\"n\":" << c.n << ",\"p\":" << c.p << ",\"seed\":\"" << seed
+                cand << "{\"schema\":\"fmgrid-sym-v1\",\"n\":" << c.n << ",\"p\":" << c.p << ",\"fixed\":" << c.f << ",\"start_index\":" << r.start_index << ",\"seed\":\"" << seed
                      << "\",\"steps\":" << c.steps << ",\"performed\":" << r.performed << ",\"kicks\":" << r.kicks
                      << ",\"restarts\":" << r.restarts << ",\"timed_out\":" << (r.timed_out ? "true" : "false") << ",\"best_bad\":" << r.best << ",\"best_at\":" << r.best_at
                      << ",\"graph6\":\"" << json_esc(r.g6) << "\",\"threads_note\":\"" << json_esc(c.note) << "\",\"ts_utc\":\"" << now_utc() << "\"}\n";
