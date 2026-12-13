@@ -59,6 +59,7 @@ class Watcher:
         notify_cmd=None,
         expected_n=43,
         poll_interval=1.0,
+        notify_timeout=30.0,
     ):
         self.out_dir = Path(out_dir)
         self.out_dir.mkdir(parents=True, exist_ok=True)
@@ -70,6 +71,9 @@ class Watcher:
         self.notify_cmd = notify_cmd
         self.expected_n = expected_n
         self.poll_interval = float(poll_interval)
+        self.notify_timeout = float(notify_timeout)
+        if self.notify_timeout <= 0:
+            raise ValueError("notify_timeout must be > 0")
         self.offset = 0
         self.next_alert_id, self.alerted_keys = existing_alert_state(self.out_dir)
 
@@ -155,7 +159,19 @@ class Watcher:
             env["FMGRID_ALERT_JSON"] = str(alert_json_path.resolve())
             env["FMGRID_ALERT_TXT"] = str(self.alert_text_path.resolve())
             env["FMGRID_ALERT_GRAPH6"] = res["graph6"]
-            subprocess.run(self.notify_cmd, shell=True, env=env, timeout=30, check=False)
+            try:
+                subprocess.run(
+                    self.notify_cmd,
+                    shell=True,
+                    env=env,
+                    timeout=self.notify_timeout,
+                    check=False,
+                )
+            except (subprocess.TimeoutExpired, OSError) as exc:
+                print(
+                    f"watch.py: warning: notify-cmd failed for ALERT-{alert_id}: {exc}",
+                    file=sys.stderr,
+                )
 
         return alert_json_path
 
@@ -211,14 +227,13 @@ class Watcher:
         if last_nl == -1:
             return 0
         complete = chunk[: last_nl + 1]
-        self.offset += len(complete)
         processed = 0
-        for line in complete.decode("utf-8").splitlines():
-            s = line.strip()
-            if not s:
-                continue
-            self.process_line(s)
-            processed += 1
+        for raw_line in complete.splitlines(keepends=True):
+            s = raw_line.decode("utf-8").strip()
+            if s:
+                self.process_line(s)
+                processed += 1
+            self.offset += len(raw_line)
         return processed
 
     def run_forever(self, should_stop):
