@@ -1,4 +1,4 @@
-"""SAT search for 2-colourings of K_n fixed by an involution sigma, with no monochromatic K_k.
+"""SAT search for 2-colourings of K_n fixed by a symmetry sigma of order p (default 2), with no monochromatic K_k.
 
 Layout (same as symsearch and involution_starts.py): vertices 0..F-1 are fixed, then pairs (F+2b, F+2b+1)
 are swapped. One boolean per edge orbit under sigma (true = red); at n=43, F=1 that is 462 variables instead
@@ -22,11 +22,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
 class Space:
-    def __init__(self, n, fixed):
-        if fixed < 0 or (n - fixed) % 2:
-            raise ValueError("n - fixed must be even and >= 0")
-        self.n, self.fixed = n, fixed
-        self.sigma = list(range(fixed)) + [v + 1 if (v - fixed) % 2 == 0 else v - 1 for v in range(fixed, n)]
+    """Colourings fixed by sigma of the given order: vertices 0..F-1 fixed, then cycles
+    (F+p*b, ..., F+p*b+p-1) with sigma(F+p*b+j) = F+p*b+(j+1) mod p. order=2 is the involution layout."""
+
+    def __init__(self, n, fixed, order=2):
+        if order < 2:
+            raise ValueError("order must be >= 2")
+        if fixed < 0 or (n - fixed) % order:
+            raise ValueError("n - fixed must be a non-negative multiple of order")
+        self.n, self.fixed, self.order = n, fixed, order
+        p = order
+        self.sigma = list(range(fixed)) + [fixed + (v - fixed) // p * p + ((v - fixed) % p + 1) % p
+                                           for v in range(fixed, n)]
         self.orbit = [[-1] * n for _ in range(n)]
         self.reps = []
         for u, v in itertools.combinations(range(n), 2):
@@ -34,9 +41,10 @@ class Space:
                 continue
             i = len(self.reps)
             self.reps.append((u, v))
-            su, sv = self.sigma[u], self.sigma[v]
-            for a, b in ((u, v), (su, sv)):
+            a, b = u, v
+            for _ in range(p):
                 self.orbit[a][b] = self.orbit[b][a] = i
+                a, b = self.sigma[a], self.sigma[b]
         self.num_orbits = len(self.reps)
 
     def to_adj(self, val):
@@ -103,12 +111,12 @@ def _run_solver(cl, num_orbits, phases, solver_name, conn):
     conn.close()
 
 
-def solve(n, fixed, k, time_limit=None, phases=None, solver_name="cadical195"):
+def solve(n, fixed, k, time_limit=None, phases=None, solver_name="cadical195", order=2):
     """The solver runs in a child process, stopped (by its own PID) at time_limit: CaDiCaL in python-sat
     cannot be interrupted, so a thread timer would never fire (status then UNKNOWN)."""
     import multiprocessing as mp
 
-    sp = Space(n, fixed)
+    sp = Space(n, fixed, order)
     cl = clauses(sp, k)
     t0 = time.time()
     ctx = mp.get_context("fork")
@@ -128,7 +136,7 @@ def solve(n, fixed, k, time_limit=None, phases=None, solver_name="cadical195"):
     if child.is_alive():
         child.kill()
         child.join()
-    out = {"n": n, "fixed": fixed, "k": k, "orbits": sp.num_orbits, "clause_pairs": len(cl),
+    out = {"n": n, "fixed": fixed, "order": order, "k": k, "orbits": sp.num_orbits, "clause_pairs": len(cl),
            "solver": solver_name, "seconds": round(time.time() - t0, 3)}
     if msg is None:
         out["status"] = "UNKNOWN"
@@ -182,6 +190,7 @@ def main():
     ap.add_argument("--n", type=int, default=43)
     ap.add_argument("--fixed", type=int, default=1)
     ap.add_argument("--k", type=int, default=5)
+    ap.add_argument("--order", type=int, default=2, help="order of the symmetry sigma (2 = involution)")
     ap.add_argument("--time-limit", type=float, default=None, help="seconds; UNKNOWN when reached")
     ap.add_argument("--solver", default="cadical195")
     ap.add_argument("--phases-file", help="graph6 file; line --phases-line (sigma-invariant) sets the initial phases")
@@ -195,8 +204,9 @@ def main():
     phases = None
     if a.phases_file:
         lines = [x.strip() for x in Path(a.phases_file).read_text().splitlines() if x.strip()]
-        phases = Space(a.n, a.fixed).from_adj(verify_seeds.decode_graph6(lines[a.phases_line], expected_n=a.n))
-    r = solve(a.n, a.fixed, a.k, a.time_limit, phases, a.solver)
+        phases = Space(a.n, a.fixed, a.order).from_adj(
+            verify_seeds.decode_graph6(lines[a.phases_line], expected_n=a.n))
+    r = solve(a.n, a.fixed, a.k, a.time_limit, phases, a.solver, a.order)
     adj = r.pop("adj", None)
     if adj is not None:
         r["graph6"] = verify_seeds.encode_graph6(adj)
